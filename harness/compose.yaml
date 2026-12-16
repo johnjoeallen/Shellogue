@@ -1,0 +1,6 @@
+# SSH test harness. Not deployed; used by CI and local tests.
+services:
+  target:
+    build: ./target-host
+    ports:
+      - "127.0.0.1:2222:22"

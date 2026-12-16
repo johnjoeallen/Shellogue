@@ -1,0 +1,15 @@
+# CI checks, run entirely inside the build engine (the runner talks to a remote
+# Docker daemon, so bind-mounting the workspace is not an option).
+#   docker build -f Dockerfile.ci --target test .
+#   docker build -f Dockerfile.ci --target secret-scan .
+FROM maven:3-eclipse-temurin-25 AS test
+WORKDIR /src
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
+COPY src src
+RUN mvn -B verify
+
+FROM zricethezav/gitleaks:latest AS secret-scan
+WORKDIR /src
+COPY . .
+RUN gitleaks dir --no-banner --redact /src

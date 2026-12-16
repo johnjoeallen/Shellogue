@@ -1,0 +1,114 @@
+// Native renderers. Visualisation specs are plain data; nothing here evaluates output as code.
+import { h, s, clear } from './dom.js';
+import { formatBytes } from './format.js';
+
+const colour = (pct) => (pct >= 90 ? 'var(--red)' : pct >= 80 ? 'var(--yellow)' : 'var(--teal)');
+
+export function renderRaw(raw) {
+  return h('pre', { class: 'raw', text: raw });
+}
+
+export function renderCapacityBars(ds) {
+  return h('div', { class: 'bars' }, ds.rows.map((r) => h('div', { class: 'bar-row' },
+    h('span', { class: 'bar-label', text: r.Mounted, title: r.Filesystem }),
+    h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${r['Use%']}%`, background: colour(r['Use%']) } })),
+    h('span', { class: 'bar-value', text: `${r['Use%']}%` }),
+  )));
+}
+
+export function renderDonut(ds) {
+  const { total, used, available } = ds.memory;
+  const pct = Math.round((used / total) * 100);
+  const R = 52, C = 2 * Math.PI * R;
+  const svg = s('svg', { viewBox: '0 0 140 140', class: 'donut', role: 'img', 'aria-label': `Memory ${pct}% used` },
+    s('circle', { cx: 70, cy: 70, r: R, fill: 'none', stroke: 'var(--track)', 'stroke-width': 18 }),
+    s('circle', { cx: 70, cy: 70, r: R, fill: 'none', stroke: 'var(--teal)', 'stroke-width': 18,
+      'stroke-dasharray': `${(used / total) * C} ${C}`, transform: 'rotate(-90 70 70)' }),
+    s('text', { x: 70, y: 68, 'text-anchor': 'middle', class: 'donut-pct', text: `${pct}%` }),
+    s('text', { x: 70, y: 90, 'text-anchor': 'middle', class: 'donut-sub', text: `of ${formatBytes(total)}` }),
+  );
+  const legend = (label, value, c) => h('div', { class: 'legend-row' },
+    h('span', { class: 'swatch', style: { background: c } }), h('span', { text: label }), h('span', { class: 'legend-val', text: formatBytes(value) }));
+  return h('div', { class: 'donut-wrap' }, svg,
+    h('div', { class: 'legend' }, legend('Used', used, 'var(--teal)'), legend('Available', available, 'var(--track)')));
+}
+
+export function renderTree(ds) {
+  const rows = [];
+  const walk = (node, depth) => {
+    rows.push(h('div', { class: 'tree-row', style: { paddingLeft: `${depth * 22}px` } },
+      h('span', { class: 'tree-icon', 'aria-hidden': 'true' }), h('span', { class: 'tree-label', text: node.label }),
+      h('span', { class: 'tree-detail', text: node.detail })));
+    node.children.forEach((c) => walk(c, depth + 1));
+  };
+  ds.roots.forEach((r) => walk(r, 0));
+  return h('div', { class: 'tree' }, rows);
+}
+
+function fmtCell(value, column) {
+  if (column.unit === 'bytes') return formatBytes(value);
+  if (column.unit === 'percent') return `${value}%`;
+  return String(value);
+}
+
+export function renderTable(ds) {
+  const state = { key: null, dir: 1 };
+  const body = h('tbody');
+  const head = h('tr');
+  const draw = () => {
+    clear(body);
+    const rows = [...ds.rows];
+    if (state.key) rows.sort((a, b) => (a[state.key] > b[state.key] ? 1 : a[state.key] < b[state.key] ? -1 : 0) * state.dir);
+    for (const r of rows) {
+      body.append(h('tr', {}, ds.columns.map((c) => h('td', { class: c.type === 'number' ? 'num' : '', text: fmtCell(r[c.name], c) }))));
+    }
+  };
+  for (const c of ds.columns) {
+    head.append(h('th', {
+      class: c.type === 'number' ? 'num sortable' : 'sortable', tabindex: 0, role: 'button', text: c.name,
+      onclick: () => { state.dir = state.key === c.name ? -state.dir : 1; state.key = c.name; draw(); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.click(); } },
+    }));
+  }
+  draw();
+  return h('div', { class: 'table-wrap' }, h('table', { class: 'data' }, h('thead', {}, head), body));
+}
+
+export function renderBarChart(ds) {
+  const lc = ds.labelColumn, vc = ds.valueColumn;
+  const column = ds.columns.find((c) => c.name === vc);
+  const rows = [...ds.rows].sort((a, b) => b[vc] - a[vc]).slice(0, 12);
+  const max = Math.max(...rows.map((r) => r[vc]), 1);
+  return h('div', { class: 'bars' }, rows.map((r) => h('div', { class: 'bar-row' },
+    h('span', { class: 'bar-label', text: r[lc] }),
+    h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${(r[vc] / max) * 100}%`, background: 'var(--blue)' } })),
+    h('span', { class: 'bar-value wide', text: fmtCell(r[vc], column) }),
+  )));
+}
+
+/** Line chart over series of 0..100 values. */
+export function renderLines(series, { height = 150, labels = ['0 min', '5 min'] } = {}) {
+  const W = 600, H = height, pad = 28;
+  const x = (i, n) => pad + (i / Math.max(n - 1, 1)) * (W - pad - 8);
+  const y = (v) => 8 + (1 - v / 100) * (H - 8 - 20);
+  const kids = [];
+  for (const g of [0, 25, 50, 75, 100]) {
+    kids.push(s('line', { x1: pad, x2: W - 8, y1: y(g), y2: y(g), stroke: 'var(--grid)' }));
+    kids.push(s('text', { x: 2, y: y(g) + 3, class: 'axis', text: `${g}%` }));
+  }
+  series.forEach((ser) => {
+    const d = ser.values.map((v, i) => `${i ? 'L' : 'M'}${x(i, ser.values.length).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    kids.push(s('path', { d, fill: 'none', stroke: ser.colour, 'stroke-width': 2 }));
+  });
+  kids.push(s('text', { x: pad, y: H - 4, class: 'axis', text: labels[0] }));
+  kids.push(s('text', { x: W - 8, y: H - 4, class: 'axis', 'text-anchor': 'end', text: labels[1] }));
+  return s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'lines', role: 'img', 'aria-label': 'Time series chart' }, ...kids);
+}
+
+/** The default "visualised" view for a dataset. */
+export function renderNative(ds) {
+  if (ds.adapter === 'df') return renderCapacityBars(ds);
+  if (ds.adapter === 'free') return renderDonut(ds);
+  if (ds.kind === 'tree') return renderTree(ds);
+  return renderTable(ds);
+}

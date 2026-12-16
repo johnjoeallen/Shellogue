@@ -1,0 +1,468 @@
+import { h, s, clear } from './dom.js';
+import { formatDuration, formatTime } from './format.js';
+import { parseOutput, toCsv } from './parse.js';
+import { HOSTS, execute, newShell, samplePoints } from './mock.js';
+import { COMMANDS, findCommand, matchCommands } from './commands.js';
+import { renderRaw, renderNative, renderTable, renderBarChart, renderLines } from './render.js';
+
+const USER = 'jallen';
+let nextId = 1;
+
+const state = {
+  view: 'conversation', // conversation | dashboard | keys
+  hosts: HOSTS.map((x) => ({ ...x })),
+  conversations: [],
+  activeId: null,
+  pins: [],
+  aiEnabled: false,
+  wrap: true,
+  timestamps: true,
+  selected: null, // selected output block
+  paletteIndex: 0,
+};
+
+function conversation(title, hostName) {
+  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [] };
+  state.conversations.push(c);
+  return c;
+}
+
+const active = () => state.conversations.find((c) => c.id === state.activeId);
+const hostOf = (name) => state.hosts.find((x) => x.name === name);
+
+// ---------- block model ----------
+function addBlock(conv, block) {
+  block.id = nextId++;
+  conv.blocks.push(block);
+  if (conv === active() && state.view === 'conversation') mountBlock(block);
+  return block;
+}
+
+function note(conv, title, body, tone) {
+  return addBlock(conv, { type: 'note', title, body, tone });
+}
+
+// ---------- shell execution ----------
+function runShell(conv, text) {
+  addBlock(conv, { type: 'cmd', text });
+  const host = hostOf(conv.host);
+  if (!host || host.state !== 'connected') {
+    note(conv, `Not connected to ${conv.host}`, 'The command was not sent. Conversation history is kept; reconnect with /connect ' + conv.host + '.', 'error');
+    return;
+  }
+  const started = new Date();
+  const t0 = performance.now();
+  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started, running: true, dataset: null, view: 'raw' });
+  const { lines, exit } = execute(conv.shell, text);
+  let i = 0;
+  const timer = setInterval(() => {
+    if (i < lines.length) {
+      block.raw += (block.raw ? '\n' : '') + lines[i++];
+      refreshBlock(block);
+      return;
+    }
+    clearInterval(timer);
+    block.running = false;
+    block.exit = exit;
+    block.durationMs = performance.now() - t0;
+    block.dataset = parseOutput(text, block.raw);
+    block.view = conv.visual && block.dataset ? 'native' : 'raw'; // fixed at run time; toggling never rewrites old blocks
+    refreshBlock(block);
+    updateHeader();
+    scrollToEnd();
+  }, 35);
+}
+
+// ---------- AI (optional, simulated) ----------
+function runAi(conv, question) {
+  addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
+  if (!state.aiEnabled) {
+    note(conv, 'AI assistant is off', 'Shellogue works fully without it. Enable it with /ai. Nothing is sent to a provider unless you submit a ? request.');
+    return;
+  }
+  addBlock(conv, { type: 'ai', question });
+}
+
+// ---------- slash commands ----------
+const handlers = {
+  help: (c) => note(c, 'Application commands', () => h('div', { class: 'help' }, COMMANDS.map((x) => h('div', { class: 'help-row' },
+    h('code', { text: '/' + x.name + (x.args ? ' ' + x.args : '') }), h('span', { text: x.summary }))),
+    h('p', { class: 'muted', text: 'Anything else runs in the remote shell, including inputs such as /usr/bin/java. Prefix with \\ to force a literal shell command, e.g. \\/visual or \\? .' }))),
+  hosts: (c) => note(c, 'Authorised hosts', () => h('div', { class: 'help' }, state.hosts.map((x) => h('div', { class: 'help-row' },
+    h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.state}` }))))),
+  connect: (c, args) => {
+    const host = hostOf(args[0] || '');
+    if (!host) return note(c, 'Unknown host', args[0] ? `"${args[0]}" is not in the host inventory. Use /hosts to list authorised hosts.` : 'Usage: /connect <host>', 'error');
+    host.state = 'connected';
+    let target = state.conversations.find((x) => x.host === host.name);
+    if (!target) target = conversation(`New conversation on ${host.name}`, host.name);
+    openConversation(target.id);
+    note(target, `Connected to ${host.name}`, 'Simulated connection. In the real product the host key is verified against the pinned fingerprint first.');
+  },
+  disconnect: (c) => { hostOf(c.host).state = 'disconnected'; note(c, `Disconnected from ${c.host}`, 'Shell state on the host may be lost. History here is kept.'); renderNav(); updateHeader(); },
+  sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
+    h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
+  visual: (c) => { c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); },
+  terminal: (c) => { c.terminal = !c.terminal; render(); },
+  chart: (c, args) => retro(c, 'chart', args),
+  table: (c) => retro(c, 'table'),
+  tree: (c) => retro(c, 'tree'),
+  watch: (c, args) => startWatch(c, args),
+  stop: (c) => {
+    const w = [...c.watches].reverse().find((x) => x.running);
+    if (!w) return note(c, 'Nothing to stop', 'There is no running watch in this conversation.');
+    stopWatch(w);
+  },
+  pin: (c) => { const b = target(c); if (!b) return; pin(b); },
+  export: (c, args) => {
+    const b = target(c);
+    if (!b) return;
+    if (args[0] !== 'csv') return note(c, 'Export', 'Usage: /export csv', 'error');
+    exportCsv(b);
+  },
+  history: (c, args) => {
+    const q = args.join(' ').toLowerCase();
+    const hits = state.conversations.flatMap((x) => x.blocks.filter((b) => b.type === 'cmd' && b.text.toLowerCase().includes(q)).map((b) => `${x.title}: ${b.text}`));
+    note(c, `History${q ? ` matching "${q}"` : ''}`, hits.length ? () => h('div', { class: 'help' }, hits.slice(-20).map((t) => h('div', { class: 'help-row' }, h('code', { text: t })))) : 'No matches.');
+  },
+  clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
+  keys: () => { state.view = 'keys'; render(); },
+  ai: (c) => { state.aiEnabled = !state.aiEnabled; note(c, `AI assistance ${state.aiEnabled ? 'enabled' : 'disabled'}`, state.aiEnabled ? 'Simulated assistant. Real deployments disclose exactly what context leaves the application and never send output automatically.' : 'No AI provider is contacted.'); },
+  wrap: (c) => { state.wrap = !state.wrap; document.body.classList.toggle('nowrap', !state.wrap); note(c, `Line wrapping ${state.wrap ? 'on' : 'off'}`, ''); },
+  timestamps: (c) => { state.timestamps = !state.timestamps; document.body.classList.toggle('no-ts', !state.timestamps); note(c, `Timestamps ${state.timestamps ? 'on' : 'off'}`, ''); },
+};
+
+function route(conv, raw) {
+  const text = raw.trim();
+  if (!text) return;
+  if (text.startsWith('\\')) return runShell(conv, text.slice(1)); // literal-shell escape
+  if (text.startsWith('?')) return runAi(conv, text.slice(1).trim());
+  if (text.startsWith('/')) {
+    const [word, ...args] = text.slice(1).split(/\s+/);
+    if (findCommand(word) && handlers[word]) { addBlock(conv, { type: 'cmd', text, app: true }); return handlers[word](conv, args); }
+  }
+  runShell(conv, text);
+}
+
+// ---------- retrospective visualisation ----------
+function target(conv) {
+  const eligible = (b) => b.type === 'out' && b.dataset && !b.running;
+  const b = state.selected && conv.blocks.includes(state.selected) && eligible(state.selected) ? state.selected : [...conv.blocks].reverse().find(eligible);
+  if (!b) note(conv, 'No eligible output', 'None of the output blocks in this conversation can be structured. Try df -h, free -m, lsblk -J or ps.', 'error');
+  return b;
+}
+
+function retro(conv, view, args = []) {
+  const b = target(conv);
+  if (!b) return;
+  if (!setView(b, view)) note(conv, `Cannot render as ${view}`, `This output is a ${b.dataset.kind}; ${view} does not apply. Raw output is unchanged.`, 'error');
+}
+
+function viewsFor(b) {
+  if (!b.dataset) return [];
+  return b.dataset.kind === 'tree' ? ['tree'] : ['table', 'chart'];
+}
+
+function setView(b, view) {
+  if (view === 'raw') b.view = 'raw';
+  else if (!viewsFor(b).includes(view)) return false;
+  else b.view = view;
+  refreshBlock(b);
+  return true;
+}
+
+function renderView(b) {
+  if (b.view === 'raw' || !b.dataset) return renderRaw(b.raw);
+  const ds = b.dataset;
+  if (b.view === 'table') return renderTable(ds);
+  if (b.view === 'chart') return ds.adapter === 'ps' ? renderBarChart(ds) : renderNative(ds);
+  return renderNative(ds); // native and tree
+}
+
+function pin(b) {
+  state.pins.push({ title: b.dataset?.title || b.cmd, host: b.host, block: b });
+  note(active(), 'Pinned', `Pinned "${b.dataset?.title || b.cmd}" to the dashboard.`);
+}
+
+function exportCsv(b) {
+  const csv = b.dataset && toCsv(b.dataset);
+  if (!csv) return note(active(), 'Export', 'Only tabular output can be exported as CSV.', 'error');
+  const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: `${b.dataset.adapter}.csv` });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- watch ----------
+function startWatch(conv, args) {
+  const m = /^(\d+)(s|m)?$/.exec(args[0] || '');
+  const cmd = args.slice(1).join(' ');
+  if (!m || !cmd) return note(conv, 'Usage', '/watch <interval> <command>, for example /watch 5s uptime', 'error');
+  const ms = Number(m[1]) * (m[2] === 'm' ? 60000 : 1000);
+  if (ms < 1000) return note(conv, 'Interval too short', 'The minimum interval is 1s.', 'error');
+  const w = { type: 'watch', cmd, interval: args[0], values: samplePoints(20, 30, 20), running: true, collected: 0 };
+  addBlock(conv, w);
+  conv.watches.push(w);
+  w.timer = setInterval(() => {
+    w.values.push(samplePoints(1, w.values[w.values.length - 1], 30)[0]);
+    w.values = w.values.slice(-30);
+    w.collected++;
+    refreshBlock(w);
+  }, Math.min(ms, 2000)); // demo: never slower than 2s
+}
+
+function stopWatch(w) {
+  clearInterval(w.timer);
+  w.running = false;
+  if (w.el) refreshBlock(w);
+}
+
+// ---------- block rendering ----------
+const mounted = new Map(); // block id -> element
+
+function blockBody(b) {
+  switch (b.type) {
+    case 'cmd': return h('div', { class: 'msg msg-user' }, h('div', { class: 'bubble ' + (b.ai ? 'bubble-ai' : ''), }, h('code', { text: b.text })));
+    case 'note': {
+      const body = typeof b.body === 'function' ? b.body() : b.body ? h('p', { text: b.body }) : null;
+      return h('div', { class: 'msg' }, h('div', { class: 'card ' + (b.tone === 'error' ? 'card-error' : '') }, h('h3', { text: b.title }), body));
+    }
+    case 'out': return outputCard(b);
+    case 'watch': return watchCard(b);
+    case 'ai': return aiCard(b);
+    default: return h('div');
+  }
+}
+
+function outputCard(b) {
+  const status = b.running ? 'running…' : `exit ${b.exit}`;
+  const ts = state.timestamps && b.started ? [` · ${b.host} · `, h('span', { class: 'ts', text: formatTime(b.started) })] : [` · ${b.host}`];
+  const dur = b.durationMs !== undefined ? ` · ${formatDuration(b.durationMs)}` : '';
+  const views = ['raw', ...viewsFor(b)];
+  const label = { raw: 'Raw', table: 'Table', chart: 'Chart', tree: 'Tree' };
+  const showTitle = b.view !== 'raw' && b.dataset;
+  const failed = !b.running && b.exit !== 0;
+  return h('div', { class: 'msg' }, h('div', {
+    class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : ''),
+    onclick: () => { if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); } },
+  },
+  h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur),
+  showTitle ? h('h3', { text: b.dataset.title }) : null,
+  h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
+  b.running ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
+    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && ((v === 'chart' && b.dataset?.adapter !== 'ps' && b.dataset?.kind !== 'tree') || (v === 'tree') || (v === 'table' && b.dataset?.adapter === 'ps'))) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
+    h('button', { class: 'chip', text: 'Copy', onclick: (e) => { e.stopPropagation(); navigator.clipboard?.writeText(b.raw); } }),
+    b.dataset?.kind === 'table' ? h('button', { class: 'chip', text: 'Export', onclick: (e) => { e.stopPropagation(); exportCsv(b); } }) : null,
+    b.dataset ? h('button', { class: 'chip', text: 'Pin', onclick: (e) => { e.stopPropagation(); pin(b); } }) : null,
+    h('span', { class: 'toolbar-note', text: b.dataset ? 'Structured · raw output kept' : 'Raw text (no parser matched)' })),
+  ));
+}
+
+function watchCard(w) {
+  const last = w.values[w.values.length - 1];
+  return h('div', { class: 'msg' }, h('div', { class: 'card' },
+    h('div', { class: 'meta' }, `Watch · ${w.cmd} · every ${w.interval} · `, h('span', { class: w.running ? 'ok' : '', text: w.running ? 'running' : 'stopped' })),
+    h('h3', { text: 'Load (simulated)' }),
+    renderLines([{ values: w.values, colour: 'var(--teal)' }], { labels: ['older', `now ${last}%`] }),
+    w.running ? h('div', { class: 'toolbar' }, h('button', { class: 'chip', text: 'Stop', onclick: () => stopWatch(w) })) : null));
+}
+
+function aiCard(b) {
+  const commands = ['find /tmp -xdev -type f -user jallen -atime +7 -print', 'find /tmp -xdev -type f -user jallen -atime +7 -delete'];
+  const card = h('div', { class: 'card ai' });
+  const draw = (stage) => {
+    clear(card);
+    card.append(
+      h('div', { class: 'meta ok', text: 'AI assistant · simulated investigation' }),
+      h('h3', { text: 'Temporary file cleanup' }),
+      h('ul', { class: 'steps' }, ['Inspected filesystem usage', 'Reviewed file ownership and cleanup policies', 'Checked active use and excluded protected paths'].map((t) => h('li', { text: t }))),
+      h('div', { class: 'stat' }, h('strong', { text: '4.8 GiB' }), h('span', { text: 'Potential recoverable storage' }), h('small', { text: 'Review exact paths before authorising deletion.' })),
+    );
+    if (stage === 'review' || stage === 'approved') {
+      card.append(h('div', { class: 'exact' }, h('div', { class: 'muted', text: 'Exact commands that would run on ' + (active()?.host || '') + ':' }), h('pre', { class: 'raw', text: commands.join('\n') })));
+    }
+    if (stage === 'approved') card.append(h('p', { class: 'ok', text: 'Approved. Simulated only: nothing was executed.' }));
+    else if (stage === 'cancelled') card.append(h('p', { class: 'muted', text: 'Cancelled. Nothing was executed.' }));
+    else card.append(h('div', { class: 'toolbar' },
+      h('button', { class: 'chip', text: 'Review paths and commands', onclick: () => draw('review') }),
+      h('button', { class: 'chip primary', text: 'Approve cleanup', onclick: () => draw('approved') }),
+      h('button', { class: 'chip', text: 'Cancel', onclick: () => draw('cancelled') })));
+  };
+  draw('initial');
+  return h('div', { class: 'msg' }, card);
+}
+
+function mountBlock(b) {
+  const list = document.getElementById('blocks');
+  if (!list) return;
+  const el = h('div', { class: 'block' }, blockBody(b));
+  b.el = el;
+  mounted.set(b.id, el);
+  list.append(el);
+  scrollToEnd();
+}
+
+function refreshBlock(b) {
+  const el = mounted.get(b.id);
+  if (!el || !el.isConnected) return;
+  el.replaceChildren(blockBody(b));
+  if (b.type === 'out' && b.running) scrollToEnd();
+}
+
+function scrollToEnd() {
+  const v = document.getElementById('view');
+  if (v) v.scrollTop = v.scrollHeight;
+}
+
+// ---------- views ----------
+function renderConversation() {
+  const c = active();
+  const view = document.getElementById('view');
+  mounted.clear();
+  if (c.terminal) return renderTerminal(c, view);
+  clear(view).append(h('div', { id: 'blocks', class: 'blocks' }));
+  if (!c.blocks.length) note(c, c.title, 'Type a command to run it in the shell. Type / for application commands and ? for the optional AI assistant.');
+  else c.blocks.forEach(mountBlock);
+}
+
+function renderTerminal(c, view) {
+  const screen = h('pre', { class: 'terminal-screen' });
+  const prompt = () => `${USER}@${c.host}:${c.shell.cwd}$ `;
+  const text = c.blocks.filter((b) => b.type === 'out').map((b) => `${prompt()}${b.cmd}\n${b.raw}`).join('\n');
+  screen.textContent = (text ? text + '\n' : '') + prompt();
+  clear(view).append(h('div', { class: 'terminal' },
+    h('div', { class: 'terminal-note', text: 'Terminal view of the same shell session. State is preserved; /terminal returns to the conversation. (Simulated: the real view is an xterm.js terminal.)' }), screen));
+}
+
+function renderDashboard() {
+  const cards = [['iris', 8, 24], ['fury', 62, 71], ['spitfire', 38, 46], ['tornado', 14, 32]].map(([n, cpu, mem]) => {
+    const down = hostOf(n)?.state !== 'connected';
+    return h('div', { class: 'host-card' + (down ? ' stale' : '') }, h('strong', { text: n }),
+      h('div', { class: 'mini' }, `CPU ${cpu}%`, h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: cpu + '%', background: 'var(--teal)' } }))),
+      h('div', { class: 'mini' }, `Memory ${mem}%`, h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: mem + '%', background: 'var(--blue)' } }))),
+      down ? h('div', { class: 'bad', text: 'Disconnected · data is stale' }) : null);
+  });
+  const view = document.getElementById('view');
+  clear(view).append(h('div', { class: 'blocks' },
+    h('div', { class: 'card' }, h('h3', { text: 'Infrastructure overview' }), h('div', { class: 'host-cards' }, cards),
+      h('h4', { text: 'CPU history · 5-minute sample (simulated)' }),
+      renderLines([{ values: samplePoints(30, 20, 25), colour: 'var(--teal)' }, { values: samplePoints(30, 45, 25), colour: 'var(--blue)' }])),
+    ...state.pins.map((p) => h('div', { class: 'card' }, h('div', { class: 'meta', text: `Pinned · ${p.host}` }), h('h3', { text: p.title }), renderView(p.block))),
+    state.pins.length ? null : h('p', { class: 'muted', text: 'Pin output with the Pin button or /pin to build a dashboard.' })));
+}
+
+function renderKeys() {
+  const field = (label, value) => h('label', { class: 'field' }, h('span', { text: label }), h('input', { value, readonly: true }));
+  clear(document.getElementById('view')).append(h('div', { class: 'blocks' }, h('div', { class: 'card' },
+    h('h3', { text: 'SSH host configuration' }),
+    field('Name', 'fury'), field('Hostname', 'fury.dublinux.lan'), field('Port', '22'), field('SSH username', USER),
+    field('Identity', 'Shellogue-managed · Ed25519 (server-side, never exported)'), field('Host key', 'Pinned by an administrator · SHA256:… (simulated)'),
+    h('p', { class: 'muted', text: 'Hosts are registered by administrators and users request access to an account on a host; users do not type arbitrary hostnames or upload keys.' }))));
+}
+
+function render() {
+  renderNav();
+  updateHeader();
+  if (state.view === 'dashboard') renderDashboard();
+  else if (state.view === 'keys') renderKeys();
+  else renderConversation();
+  renderComposer();
+}
+
+function updateHeader() {
+  const c = active();
+  const title = document.getElementById('title');
+  const sub = document.getElementById('subtitle');
+  const status = document.getElementById('status');
+  if (state.view === 'dashboard') { title.textContent = 'Pinned dashboard'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
+  if (state.view === 'keys') { title.textContent = 'SSH identities'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
+  title.textContent = c.title;
+  sub.textContent = `${USER}@${c.host}:${c.shell.cwd}`;
+  const up = hostOf(c.host).state === 'connected';
+  status.replaceChildren(h('span', { class: 'dot ' + (up ? 'up' : 'down') }), up ? 'SSH connected' : 'Disconnected');
+}
+
+function openConversation(id) {
+  state.activeId = id;
+  state.view = 'conversation';
+  state.selected = null;
+  render();
+  document.getElementById('input')?.focus();
+}
+
+function renderNav() {
+  const nav = clear(document.getElementById('nav'));
+  nav.append(
+    h('div', { class: 'nav-title', text: 'Hosts' }),
+    ...state.hosts.map((x) => h('button', {
+      class: 'nav-item host' + (state.view === 'conversation' && active().host === x.name ? ' current' : ''),
+      onclick: () => { const c = state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name); openConversation(c.id); },
+    }, h('span', { class: 'dot ' + (x.state === 'connected' ? 'up' : 'down') }), x.name)),
+    h('div', { class: 'nav-title', text: 'Conversations' }),
+    ...state.conversations.map((c) => h('button', {
+      class: 'nav-item conv' + (state.view === 'conversation' && state.activeId === c.id ? ' current' : ''), onclick: () => openConversation(c.id),
+    }, c.title)),
+    h('div', { class: 'nav-title', text: 'Workspace' }),
+    h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
+    h('button', { class: 'nav-item conv' + (state.view === 'keys' ? ' current' : ''), onclick: () => { state.view = 'keys'; render(); }, text: 'Hosts and keys' }),
+  );
+}
+
+// ---------- composer and palette ----------
+function renderComposer() {
+  const root = clear(document.getElementById('composer'));
+  if (state.view !== 'conversation') return;
+  const c = active();
+  const palette = h('div', { id: 'palette', class: 'palette', role: 'listbox', hidden: true });
+  const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
+  const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
+  const visual = h('button', { class: 'visual-toggle' + (c.visual ? ' on' : ''), title: 'Toggle visualisation (/visual)', onclick: () => { handlers.visual(c); }, text: `Visualisation ${c.visual ? 'ON' : 'OFF'}` });
+  root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, state.aiEnabled ? h('span', { class: 'ok', text: 'AI on' }) : h('span', { class: 'muted', text: 'AI off' })));
+
+  const items = () => {
+    const m = /^\/(\S*)$/.exec(input.value);
+    return m ? matchCommands(m[1]) : [];
+  };
+  const drawPalette = () => {
+    const list = items();
+    palette.hidden = !list.length;
+    state.paletteIndex = Math.min(state.paletteIndex, Math.max(list.length - 1, 0));
+    clear(palette).append(...list.map((x, i) => h('div', {
+      class: 'palette-item' + (i === state.paletteIndex ? ' on' : ''), role: 'option',
+      onmousedown: (e) => { e.preventDefault(); input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); input.focus(); },
+    }, h('code', { text: '/' + x.name }), h('span', { text: x.summary }), h('small', { text: x.args }))));
+  };
+  const submit = () => {
+    const text = input.value;
+    input.value = '';
+    drawPalette();
+    if (text.trim()) route(active(), text);
+    input.focus();
+  };
+  input.addEventListener('input', () => { state.paletteIndex = 0; drawPalette(); });
+  input.addEventListener('keydown', (e) => {
+    const list = items();
+    if (list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      state.paletteIndex = (state.paletteIndex + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length;
+      drawPalette();
+    } else if (list.length && e.key === 'Tab') {
+      e.preventDefault();
+      const x = list[state.paletteIndex];
+      input.value = '/' + x.name + (x.args ? ' ' : '');
+      drawPalette();
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const x = list[state.paletteIndex];
+      if (list.length && input.value !== '/' + x.name) { input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); if (x.args) return; }
+      submit();
+    } else if (e.key === 'Escape') { palette.hidden = true; }
+  });
+  input.focus();
+}
+
+// ---------- boot ----------
+const first = conversation('General administration', 'iris');
+conversation('Backup checks', 'fury');
+conversation('Diagnostics', 'iris');
+state.activeId = first.id;
+render();

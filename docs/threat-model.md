@@ -1,0 +1,57 @@
+# Threat model
+
+Status: Stage 0 draft. Update whenever a stage adds a trust boundary or a new way to reach a host.
+
+## Assets
+
+- Per-user, per-host private keys (or the SSH CA key) held by the signer.
+- Interactive access to target hosts: Shellogue is remote code execution as a service.
+- The audit log.
+- Command output, which may contain secrets.
+
+## Deployment assumptions
+
+- Single tenant; isolated from other workloads.
+- No container runtime socket on the host or exposed to any container.
+- Secrets come from files, not environment variables or source control.
+
+## Components and trust boundaries
+
+| Component | Trusted with | Not trusted with |
+| --- | --- | --- |
+| Browser | Presenting passkeys, rendering output | Anything server-side; all input is untrusted |
+| Web app | Sessions, RBAC, inventory, audit writes, shell relay | Private keys; minting access on its own |
+| Signer | Private keys; verifying approvals; issuing credentials | Serving users; any network path other than its own socket |
+| Database | Inventory, grants, conversations, audit rows | Audit rows editable (insert-only role, hash chain) |
+| Target hosts | Executing authorised commands | Their output (forgeable markers, escape sequences, prompt injection) |
+| AI provider (Stage 9) | Prompts it is given | Credentials, unredacted context, deciding approvals |
+
+## Compromised web app
+
+Can: read and write its own database tables, relay shells for grants that are already active, deny service.
+
+Cannot (by design, tested in Stage 3):
+- obtain or export a private key from the signer;
+- obtain a signature without a grant carrying a cryptographically verifiable approval bound to the exact request;
+- edit or delete existing audit rows;
+- reach a host outside the signer's policy.
+
+## Principal threats
+
+| Threat | Mitigation | Stage |
+| --- | --- | --- |
+| First-visitor admin takeover | Admin only via local CLI or single-use expiring token | 1 |
+| Session theft, CSRF, XSS, cross-site WebSocket | Secure cookies, CSRF, strict CSP, origin checks | 1 |
+| Self-approval or tampered approval | Different approver; passkey challenge is the hash of the request | 3 |
+| SSRF via host names | Inventory-only hosts; egress allowlist; block loopback, link-local, metadata; DNS pinned | 2 |
+| Host impersonation | Admin-pinned host keys; changed key blocks | 2 |
+| Forged command markers | Per-command server nonces; exit status untrusted for audit | 4 |
+| Escape-sequence or HTML injection from output | Never render output as HTML; sanitise ANSI | 4 |
+| Output executing code in visualisation | Declarative, schema-validated specs only | 6 |
+| Path traversal and symlinks in file transfer | Remote permissions respected; explicit tests | 7 |
+| Prompt injection from files and logs | Output untrusted; approval shows the real command | 9 |
+| Audit tampering | Append-only, hash-chained, insert-only role, off-host shipping | 1 |
+
+## Out of scope
+
+Compromise of the host OS, of the signer's host, or of the administrators' passkeys.
