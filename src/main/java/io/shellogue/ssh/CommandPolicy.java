@@ -1,0 +1,72 @@
+package io.shellogue.ssh;
+
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/**
+ * Temporary global restriction on what a browser user may run (until the rest of the security model is in
+ * place). When enabled, a command is accepted only if it is one simple command whose name is on a short list
+ * of read-only commands and whose arguments use a deliberately narrow character set.
+ *
+ * <p>The checks are strict rather than clever: the input is never parsed as shell. Anything that could chain,
+ * substitute, redirect, expand or quote (newline, {@code ; & | < > ` $ ( ) { } * ? ~ ! # \ " '}) simply does not
+ * match the argument pattern, and the command name must be a bare word, so paths, assignments and aliases
+ * cannot be named. Commands that can change the host when given an argument ({@code date}, {@code hostname}) are
+ * allowed without arguments only.
+ */
+@Component
+public class CommandPolicy {
+
+    /** Arguments: words of letters, digits and {@code _ . / : = , @ % + -}, separated by single spaces. */
+    private static final Pattern ARGUMENTS = Pattern.compile("[A-Za-z0-9_./:=,@%+-]+( [A-Za-z0-9_./:=,@%+-]+)*");
+    private static final Pattern NAME = Pattern.compile("[a-z]+");
+
+    /** Safe to run with no arguments only, because an argument can change state or be used to read data. */
+    private static final Set<String> NO_ARGUMENTS = Set.of("date", "hostname", "pwd", "uptime", "whoami");
+
+    private final boolean enabled;
+    private final Set<String> allowed;
+
+    public CommandPolicy(
+            @Value("${shellogue.commands.restrict:true}") boolean enabled,
+            @Value("${shellogue.commands.allowed:ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk}") String allowed) {
+        this.enabled = enabled;
+        this.allowed = new LinkedHashSet<>(Arrays.stream(allowed.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());
+    }
+
+    public boolean enabled() { return enabled; }
+
+    public Set<String> allowed() { return Set.copyOf(allowed); }
+
+    /** Throws {@link IllegalArgumentException} (shown to the user) if the command may not run. */
+    public void check(String command) {
+        if (!enabled) return;
+        String c = command == null ? "" : command.strip();
+        if (c.isEmpty()) throw refused("Empty command.");
+        int sp = c.indexOf(' ');
+        String name = sp < 0 ? c : c.substring(0, sp);
+        String args = sp < 0 ? "" : c.substring(sp + 1).strip();
+        if (!NAME.matcher(name).matches() || !allowed.contains(name)) {
+            throw refused("'" + printable(name) + "' is not allowed. Allowed commands: " + String.join(", ", allowed) + ".");
+        }
+        if (args.isEmpty()) return;
+        if (NO_ARGUMENTS.contains(name)) throw refused("'" + name + "' does not take arguments here.");
+        if (!ARGUMENTS.matcher(args).matches()) {
+            throw refused("Only plain arguments are allowed: no pipes, chaining, redirects, quotes, variables, globs or substitution.");
+        }
+    }
+
+    private static IllegalArgumentException refused(String why) {
+        return new IllegalArgumentException("Restricted mode: " + why);
+    }
+
+    private static String printable(String s) {
+        String t = s.length() > 40 ? s.substring(0, 40) + "…" : s;
+        return t.replaceAll("[^\\x20-\\x7E]", "?");
+    }
+}

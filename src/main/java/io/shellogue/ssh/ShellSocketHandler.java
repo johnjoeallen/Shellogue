@@ -32,7 +32,12 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     private final JsonMapper json = JsonMapper.builder().build();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
-    ShellSocketHandler(ShellSessions sessions) { this.sessions = sessions; }
+    private final CommandPolicy policy;
+
+    ShellSocketHandler(ShellSessions sessions, CommandPolicy policy) {
+        this.sessions = sessions;
+        this.policy = policy;
+    }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession raw) {
@@ -63,7 +68,10 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         boolean fresh = s.ensureOpen();
                         send(out, java.util.Map.of("t", "attached", "conv", conv, "fresh", fresh, "cwd", s.cwd()));
                     }
-                    case "run" -> s.execute(m.path("cmd").asString(""), new ShellSession.Listener() {
+                    case "run" -> {
+                        String cmd = m.path("cmd").asString("");
+                        policy.check(cmd);
+                        s.execute(cmd, new ShellSession.Listener() {
                         @Override public void output(String text) {
                             for (int i = 0; i < text.length(); i += CHUNK) {
                                 send(out, java.util.Map.of("t", "out", "conv", conv, "id", id, "data", text.substring(i, Math.min(text.length(), i + CHUNK))));
@@ -72,7 +80,8 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         @Override public void finished(int exit, String cwd, long millis, String note) {
                             send(out, java.util.Map.of("t", "end", "conv", conv, "id", id, "exit", exit, "cwd", cwd, "ms", millis, "note", note == null ? "" : note));
                         }
-                    });
+                        });
+                    }
                     case "interrupt" -> s.interrupt();
                     default -> send(out, java.util.Map.of("t", "error", "conv", conv, "id", id, "message", "Unknown message."));
                 }

@@ -69,6 +69,7 @@ class ShellSocketTests {
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
         r.add("shellogue.ssh.allow-loopback", () -> "true");
+        r.add("shellogue.commands.restrict", () -> "false");
         r.add("shellogue.bootstrap.default-admin", () -> "false");
         r.add("server.servlet.session.cookie.secure", () -> "false");
     }

@@ -171,6 +171,8 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Reset a lost admin password for one start (then remove it) | `SHELLOGUE_RESET_ADMIN` | `false` |
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
 | Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
+| Restrict browser commands to the safe list (temporary, global) | `SHELLOGUE_RESTRICT_COMMANDS` | `true` |
+| Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk` |
 | Version shown in the UI | `APP_VERSION` (the `VERSION` build arg) | build info, else `dev` |
 
 ## Deployment
