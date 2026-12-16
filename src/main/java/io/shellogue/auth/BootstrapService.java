@@ -19,6 +19,10 @@ import org.springframework.stereotype.Component;
  * written to the log. There is no fixed default password. The account has no email address and must set
  * one, and a new password, at its first login. Until then the one-time password is re-announced every
  * 30 seconds and renewed on each restart.
+ *
+ * <p>TEMPORARY, for development. The plan's rule is that the first admin is created only through a local
+ * CLI or a single-use token (docs/adr/0004). Set {@code shellogue.bootstrap.default-admin=false} to turn
+ * this off; it is to be removed when that mechanism exists.
  */
 @Component
 public class BootstrapService implements ApplicationRunner {
@@ -29,19 +33,27 @@ public class BootstrapService implements ApplicationRunner {
     private final PasswordEncoder encoder;
     private final String username;
     private final String passwordFile;
+    private final boolean enabled;
     private volatile String oneTimePassword;
 
     public BootstrapService(AppUserRepository users, PasswordEncoder encoder,
                             @Value("${shellogue.bootstrap.admin-username:admin}") String username,
-                            @Value("${shellogue.bootstrap.admin-password-file:}") String passwordFile) {
+                            @Value("${shellogue.bootstrap.admin-password-file:}") String passwordFile,
+                            @Value("${shellogue.bootstrap.default-admin:true}") boolean enabled) {
         this.users = users;
         this.encoder = encoder;
         this.username = username;
         this.passwordFile = passwordFile;
+        this.enabled = enabled;
     }
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!enabled) {
+            log.info("Default administrator bootstrap is disabled (shellogue.bootstrap.default-admin=false).");
+            return;
+        }
+        log.warn("Default administrator bootstrap is ON. It is a development convenience and must not be relied on in production.");
         long count = users.count();
         if (count == 0) {
             create();

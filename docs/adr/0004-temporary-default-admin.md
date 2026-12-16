@@ -1,0 +1,18 @@
+# ADR 0004: temporary default administrator
+
+Status: accepted as a temporary measure
+
+The plan (Stage 1) says the first admin is created only through a local CLI or a single-use expiring
+token, never through a first-visitor page, and that bootstrap disables itself once an admin exists.
+
+To get development going before that exists, the app instead creates an `admin` account when there are
+no accounts. It has no fixed password: a random one-time password is logged (or read from
+`SHELLOGUE_ADMIN_PASSWORD_FILE`), and the first login must set an email address and a new password.
+
+This is a development convenience, not the Stage 1 design. The Stage 1 rule still applies and replaces it.
+
+- Switch it off with `SHELLOGUE_DEFAULT_ADMIN=false` (`shellogue.bootstrap.default-admin`).
+- Remove `BootstrapService` and the `/admin/users` first-admin path when the local CLI lands, and reset any
+  development database.
+- Not yet in place from Stage 1: passkeys, login rate limiting, audit log, credential recovery.
+- Do not expose a deployment with real access to it while this is on.
