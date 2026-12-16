@@ -7,10 +7,15 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <div id="upd" class="upd" role="status" hidden>
+    <span>A new version of Shellogue is available.</span>
+    <button id="updGo" type="button">Refresh</button>
+  </div>
   <div id="app" class="app">
     <aside class="sidebar" aria-label="Navigation">
       <div class="brand">Shellogue</div>
       <nav id="nav"></nav>
+      <div id="ver" class="ver" title="Build running in this page"></div>
     </aside>
     <main class="main">
       <header class="topbar">

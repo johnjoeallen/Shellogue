@@ -11,8 +11,13 @@ body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -ap
 button { font: inherit; color: inherit; cursor: pointer; }
 code, pre { font-family: var(--mono); }
 
-.app { display: grid; grid-template-columns: 230px 1fr; height: 100%; }
-.sidebar { background: var(--side); padding: 18px 12px; overflow-y: auto; }
+body { display: flex; flex-direction: column; }
+.upd { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; background: #1d2a45; border-bottom: 1px solid #3b5a9a; color: #dbe7ff; padding: 6px 10px; font-size: 13px; }
+.upd[hidden] { display: none; }
+.upd button { background: #3b5a9a; border: 1px solid #6b8fd6; border-radius: 8px; padding: 3px 12px; font-weight: 700; color: #fff; }
+.ver { margin-top: auto; padding: 14px 8px 0; font: 12px var(--mono); color: var(--muted); }
+.app { display: grid; grid-template-columns: 230px 1fr; flex: 1; min-height: 0; }
+.sidebar { background: var(--side); padding: 18px 12px; overflow-y: auto; display: flex; flex-direction: column; }
 .brand { font-size: 20px; font-weight: 700; padding: 0 8px 14px; }
 .nav-title { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 14px 8px 6px; }
 .nav-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; }

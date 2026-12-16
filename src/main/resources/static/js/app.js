@@ -460,6 +460,34 @@ function renderComposer() {
   input.focus();
 }
 
+// ---------- build version and refresh check ----------
+// The first answer is the build this page came from; a later, different one means a deploy happened.
+let pageVersion = null;
+
+function gotVersion(v) {
+  if (pageVersion === null) {
+    pageVersion = v;
+    document.getElementById('ver').textContent = 'Version ' + v.replace(/^v(?=\d)/, '');
+  }
+  document.getElementById('upd').hidden = pageVersion === v;
+}
+
+function checkVersion() {
+  fetch('/api/version', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j && typeof j.v === 'string') gotVersion(j.v); })
+    .catch(() => {}); // offline or restarting: try again next time
+}
+
+document.getElementById('updGo').addEventListener('click', () => {
+  const busy = state.conversations.some((c) => c.blocks.some((b) => (b.type === 'out' && b.running) || (b.type === 'watch' && b.running)));
+  if (busy && !confirm('Commands or watches are still running in this demo. Refreshing discards them. Refresh anyway?')) return;
+  location.reload();
+});
+checkVersion();
+setInterval(() => { if (!document.hidden) checkVersion(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+
 // ---------- boot ----------
 const first = conversation('General administration', 'iris');
 conversation('Backup checks', 'fury');
