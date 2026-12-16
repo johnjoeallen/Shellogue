@@ -8,7 +8,13 @@ A self-hosted, browser-based SSH workspace that presents shell sessions as conve
 
 Shellogue is fully functional without an AI provider, an API key or any external AI service. Remote hosts need only standard SSH access; no agent is installed on them.
 
-> **Status: early development.** What exists today is the account system and a UI prototype that runs on simulated data. There is no SSH connection, host inventory, signer or AI yet. See [What works today](#what-works-today).
+> **Status: early development.** What exists today is the account system, host inventory with pinned keys, real persistent SSH shells, and a UI that falls back to simulated data when you have no hosts. There is no signer, approval flow, monitoring on live hosts or AI yet. See [What works today](#what-works-today).
+>
+> The images below are design mock-ups from the product concept, not screenshots of the current build. Their values are illustrative.
+
+![A df -h response shown as capacity bars, with hosts and conversations in the sidebar](docs/images/ui-disk-utilisation.png)
+
+*A `df -h` response with visualisation on: commands on the right, output blocks on the left.*
 
 ## How it works
 
@@ -24,6 +30,10 @@ The interface resembles a messaging app. Your commands appear on the right and t
 - Unknown slash input, such as `/usr/bin/java -version`, goes to the shell.
 - A leading `\` forces literal shell execution, for example `\/visual` or `\? `.
 - Typing `/` opens a searchable palette with help and argument hints. `?` calls the AI only when submitted as a request.
+
+![The command palette listing /visual, /chart, /connect, /terminal, /watch and /keys](docs/images/ui-command-discovery.png)
+
+*Typing `/` opens the command palette.*
 
 ### Persistent sessions
 
@@ -49,6 +59,24 @@ Visualisation is off by default, independent of AI, and toggled per conversation
 - Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
 - Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart and Tree buttons or `/chart`, `/table` and `/tree`.
 
+With visualisation off, output stays as raw text and the toolbar offers Raw, Table, Chart, Copy and Pin:
+
+![Raw df output with a toolbar of Raw, Table, Chart, Copy and Pin, and Visualisation OFF](docs/images/ui-raw-output-toolbar.png)
+
+With it on, recognised output is drawn natively:
+
+| Memory (`free -m`) | Devices (`lsblk -J`) |
+| --- | --- |
+| ![A memory donut showing 43% of 128 GiB used](docs/images/ui-memory.png) | ![A device tree of nvme0n1 and sda with partitions](docs/images/ui-block-devices.png) |
+
+Earlier output can be converted afterwards without re-running anything, for example `/chart bar` on `ps` output:
+
+![A bar chart of process memory for java, postgres, dockerd and nginx](docs/images/ui-retrospective-chart.png)
+
+The pipeline is deterministic. Raw output is always stored, and anything that does not parse into a valid dataset stays a raw text block:
+
+![Flow from SSH command output through the raw store, format detection and adapters to a typed dataset, then tables, charts and trees, or a raw text block](docs/images/diagram-visualisation-pipeline.png)
+
 | Command | Renderer |
 | --- | --- |
 | `df -h` | Capacity bars and table |
@@ -69,6 +97,8 @@ Visualisation is off by default, independent of AI, and toggled per conversation
 
 `/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
 
+![A pinned dashboard with four host cards and a CPU history line chart](docs/images/ui-dashboard.png)
+
 ### Optional AI
 
 `?` asks the assistant to explain output or investigate and carry out a task, using the same execution and visualisation services a user has. It does not claim success until execution and verification succeed.
@@ -78,9 +108,15 @@ Visualisation is off by default, independent of AI, and toggled per conversation
 - Command output is never sent to a provider automatically. You choose and can redact what leaves the application.
 - Providers are configurable: OpenAI-compatible endpoints, local models or enterprise gateways.
 
+![An AI investigation of /tmp with 4.8 GiB recoverable and buttons to review paths and commands, approve or cancel](docs/images/ui-ai-approval.png)
+
+*The AI shows what it found and waits for approval before anything that changes the host.*
+
 ## Security model
 
 Shellogue is remote code execution as a service, so access control comes first.
+
+![Browser to gateway over HTTPS, then authorisation policy, a per-user SSH identity, and SSH public-key authentication to hosts iris, fury and tornado](docs/images/diagram-access-path.png)
 
 - **Separate identities.** Signing in to the web app and authenticating to a host are different things. Shellogue holds a per-user, per-host key generated server-side; you do not upload keys. Hosts need no password authentication.
 - **Admin-registered hosts.** Users choose from a catalogue and cannot type arbitrary hostnames. Each host has an allowlist of accounts, and `root` is denied by default. Host keys are pinned by an admin.
@@ -140,6 +176,12 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 ## Deployment
 
 The repository is deployed by Ignition. `compose.yaml` defines the web app and its private PostgreSQL, and the workflows in `.forgejo/workflows/` build and deploy releases (tags), `main` and labelled pull requests. `ci.yml` runs the tests and a secret scan inside Docker.
+
+## Architecture
+
+The concept's component layout. The input router sends commands to the SSH session manager, slash commands to the registry, and `?` to the optional AI orchestrator, whose tool calls go through authorisation and approval first.
+
+![Component diagram: browser UI, authenticated gateway, input router, slash command registry, monitoring scheduler, optional AI orchestrator, tool authorisation, SSH session manager, credential service, stores, parsing and visualisation engine, remote hosts](docs/images/diagram-architecture.png)
 
 ## Repository layout
 
