@@ -1,30 +1,46 @@
 package io.shellogue.ssh;
 
+import java.security.Principal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import io.shellogue.auth.AppUser;
 import io.shellogue.auth.AppUserRepository;
 
-/** Administrators register hosts, pin their keys, and decide who may use them. */
+/**
+ * Administrators register hosts, pin their keys, list the accounts that may be used on them, decide which
+ * Shellogue user may connect as which account, and install the matching keys through the management account.
+ */
 @Controller
 public class AdminHostsController {
 
     private final HostService hosts;
     private final SshConnector connector;
     private final AppUserRepository users;
+    private final AccessProvisioner provisioner;
 
-    AdminHostsController(HostService hosts, SshConnector connector, AppUserRepository users) {
+    AdminHostsController(HostService hosts, SshConnector connector, AppUserRepository users, AccessProvisioner provisioner) {
         this.hosts = hosts;
         this.connector = connector;
         this.users = users;
+        this.provisioner = provisioner;
+    }
+
+    private AppUser admin(Principal p) {
+        return users.findByUsernameIgnoreCase(p.getName()).orElseThrow();
     }
 
     @GetMapping("/admin/hosts")
@@ -36,15 +52,17 @@ public class AdminHostsController {
     /** Step 1 of adding a host: fetch the key the host presents so the administrator can check its fingerprint. */
     @PostMapping("/admin/hosts/scan")
     String scan(Model m, @RequestParam String name, @RequestParam String hostname,
-                @RequestParam(defaultValue = "22") int port, @RequestParam String account) {
+                @RequestParam(defaultValue = "22") int port, @RequestParam(defaultValue = "") String management) {
         try {
-            HostService.validate(name.strip().toLowerCase(), hostname.strip(), port, account.strip());
-            var s = connector.scan(hostname.strip(), port, account.strip());
+            String mgmt = HostService.blankToNull(management);
+            HostService.validate(name.strip().toLowerCase(), hostname.strip(), port, mgmt);
+            // The key is exchanged before login, so the user name here is only a label.
+            var s = connector.scan(hostname.strip(), port, mgmt == null ? "shellogue" : mgmt);
             m.addAttribute("mode", "add");
             m.addAttribute("name", name.strip().toLowerCase());
             m.addAttribute("hostname", hostname.strip());
             m.addAttribute("port", port);
-            m.addAttribute("account", account.strip());
+            m.addAttribute("management", mgmt == null ? "" : mgmt);
             m.addAttribute("key", s.key());
             m.addAttribute("fingerprint", s.fingerprint());
             return "host-confirm";
@@ -57,9 +75,9 @@ public class AdminHostsController {
     /** Step 2: the administrator confirms the fingerprint, which pins the key. */
     @PostMapping("/admin/hosts")
     String add(Model m, @RequestParam String name, @RequestParam String hostname, @RequestParam int port,
-               @RequestParam String account, @RequestParam String key, @RequestParam String fingerprint) {
+               @RequestParam(defaultValue = "") String management, @RequestParam String key, @RequestParam String fingerprint) {
         try {
-            Host h = hosts.add(name, hostname, port, account, key, fingerprint);
+            Host h = hosts.add(name, hostname, port, management, key, fingerprint);
             return "redirect:/admin/hosts/" + h.id();
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
@@ -68,46 +86,125 @@ public class AdminHostsController {
     }
 
     @GetMapping("/admin/hosts/{id}")
-    String detail(@PathVariable UUID id, Model m) {
-        return page(id, m);
+    String detail(@PathVariable UUID id, Principal p, Model m) {
+        return page(id, p, m);
     }
 
-    private String page(UUID id, Model m) {
+    public record GrantRow(AppUser user, String account, String authorizedKey) { }
+
+    private String page(UUID id, Principal p, Model m) {
         Host h = hosts.find(id).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND));
-        List<UUID> granted = hosts.usersWithAccess(id);
+        Map<UUID, AppUser> byId = new LinkedHashMap<>();
         List<AppUser> all = users.findAllByOrderByUsernameAsc();
+        all.forEach(u -> byId.put(u.id(), u));
         m.addAttribute("host", h);
-        m.addAttribute("granted", all.stream().filter(u -> granted.contains(u.id())).map(u -> new Grant(u, connector.publicKeyFor(h, u.id()) + " shellogue:" + u.username())).toList());
-        m.addAttribute("candidates", all.stream().filter(u -> u.enabled() && !granted.contains(u.id())).toList());
+        m.addAttribute("accounts", hosts.accounts(id));
+        m.addAttribute("grants", hosts.grants(id).stream().filter(g -> byId.containsKey(g.userId()))
+                .map(g -> new GrantRow(byId.get(g.userId()), g.account(), connector.publicKeyFor(h, g.userId()) + " shellogue:" + byId.get(g.userId()).username()))
+                .sorted(java.util.Comparator.comparing((GrantRow r) -> r.user().username()).thenComparing(GrantRow::account)).toList());
+        m.addAttribute("candidates", all.stream().filter(AppUser::enabled).toList());
+        m.addAttribute("adminKey", connector.adminPublicKey(admin(p).id()) + " shellogue-admin:" + p.getName());
+        m.addAttribute("helper", AccessProvisioner.HELPER);
         return "host";
     }
 
-    public record Grant(AppUser user, String authorizedKey) { }
+    /** Lets users be granted another account on this host. */
+    @PostMapping("/admin/hosts/{id}/accounts")
+    String addAccount(@PathVariable UUID id, @RequestParam String account, Principal p, Model m, RedirectAttributes flash) {
+        try {
+            hosts.addAccount(id, account);
+        } catch (IllegalArgumentException e) {
+            m.addAttribute("error", e.getMessage());
+            return page(id, p, m);
+        }
+        return "redirect:/admin/hosts/" + id;
+    }
 
+    @PostMapping("/admin/hosts/{id}/accounts/remove")
+    String removeAccount(@PathVariable UUID id, @RequestParam String account, Principal p, RedirectAttributes flash) {
+        // Clear the account's Shellogue keys on the host first, then stop listing it.
+        for (var g : hosts.grants(id)) if (g.account().equals(account)) hosts.revoke(id, g.userId(), account);
+        reinstall(id, p, flash);
+        hosts.removeAccount(id, account);
+        return "redirect:/admin/hosts/" + id;
+    }
+
+    @PostMapping("/admin/hosts/{id}/management")
+    String management(@PathVariable UUID id, @RequestParam(defaultValue = "") String account, Principal p, Model m) {
+        try {
+            hosts.setManagementAccount(id, account);
+        } catch (IllegalArgumentException e) {
+            m.addAttribute("error", e.getMessage());
+            return page(id, p, m);
+        }
+        return "redirect:/admin/hosts/" + id;
+    }
+
+    /** Which Shellogue user may connect to the host as which account. */
     @PostMapping("/admin/hosts/{id}/grant")
-    String grant(@PathVariable UUID id, @RequestParam UUID userId) {
-        hosts.grant(id, userId);
+    String grant(@PathVariable UUID id, @RequestParam UUID userId, @RequestParam(required = false) List<String> account,
+                 Principal p, Model m, RedirectAttributes flash) {
+        if (account == null || account.isEmpty()) {
+            m.addAttribute("error", "Choose at least one account.");
+            return page(id, p, m);
+        }
+        try {
+            for (String a : account) hosts.grant(id, userId, a);
+        } catch (IllegalArgumentException e) {
+            m.addAttribute("error", e.getMessage());
+            return page(id, p, m);
+        }
+        reinstall(id, p, flash);
         return "redirect:/admin/hosts/" + id;
     }
 
     @PostMapping("/admin/hosts/{id}/revoke")
-    String revoke(@PathVariable UUID id, @RequestParam UUID userId) {
-        hosts.revoke(id, userId);
+    String revoke(@PathVariable UUID id, @RequestParam UUID userId, @RequestParam String account, Principal p, RedirectAttributes flash) {
+        hosts.revoke(id, userId, account);
+        reinstall(id, p, flash);
         return "redirect:/admin/hosts/" + id;
+    }
+
+    /** Pushes the current grants to the host's authorized_keys files. */
+    @PostMapping("/admin/hosts/{id}/install")
+    String install(@PathVariable UUID id, Principal p, RedirectAttributes flash) {
+        reinstall(id, p, flash);
+        return "redirect:/admin/hosts/" + id;
+    }
+
+    /** Best effort after a change: a host without a management account is managed by hand. */
+    private void reinstall(UUID id, Principal p, RedirectAttributes flash) {
+        Host h = hosts.find(id).orElse(null);
+        if (h == null || h.managementAccount() == null) return;
+        try {
+            var results = provisioner.apply(h, admin(p).id());
+            boolean ok = results.stream().allMatch(AccessProvisioner.Result::ok);
+            flash.addFlashAttribute(ok ? "notice" : "error", results.isEmpty() ? "No accounts to update." : results.stream()
+                    .map(r -> r.account() + ": " + (r.ok() ? "ok" : "failed (" + r.message() + ")")).reduce((a, b) -> a + "; " + b).orElse(""));
+        } catch (IllegalArgumentException e) {
+            flash.addFlashAttribute("error", "Could not update the host's authorized keys: " + e.getMessage());
+        }
+    }
+
+    /** The helper script an operator installs on the target host. */
+    @GetMapping(value = "/admin/provisioner/shellogue-authkeys", produces = MediaType.TEXT_PLAIN_VALUE)
+    ResponseEntity<byte[]> helperScript() throws java.io.IOException {
+        byte[] body = new org.springframework.core.io.ClassPathResource("provisioner/shellogue-authkeys").getContentAsByteArray();
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"shellogue-authkeys\"").body(body);
     }
 
     /** Looks at the key the host presents now. If it differs from the pinned one, the administrator decides. */
     @PostMapping("/admin/hosts/{id}/check")
-    String check(@PathVariable UUID id, Model m) {
+    String check(@PathVariable UUID id, Principal p, Model m) {
         Host h = hosts.find(id).orElseThrow();
         try {
-            var s = connector.scan(h.hostname(), h.port(), h.account());
+            var s = connector.scan(h.hostname(), h.port(), h.managementAccount() == null ? "shellogue" : h.managementAccount());
             m.addAttribute("mode", "repin");
             m.addAttribute("hostId", h.id());
             m.addAttribute("name", h.name());
             m.addAttribute("hostname", h.hostname());
             m.addAttribute("port", h.port());
-            m.addAttribute("account", h.account());
+            m.addAttribute("management", h.managementAccount() == null ? "" : h.managementAccount());
             m.addAttribute("key", s.key());
             m.addAttribute("fingerprint", s.fingerprint());
             m.addAttribute("pinnedFingerprint", h.hostKeyFingerprint());
@@ -115,7 +212,7 @@ public class AdminHostsController {
             return "host-confirm";
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
-            return page(id, m);
+            return page(id, p, m);
         }
     }
 

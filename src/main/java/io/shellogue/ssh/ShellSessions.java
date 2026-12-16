@@ -41,12 +41,12 @@ public class ShellSessions {
                 .orElseThrow(() -> new SshFailure(SshFailure.Kind.NO_ACCESS, "Your account is not available."));
         Conversation c = conversations.findById(conversationId).filter(x -> x.userId().equals(user.id()))
                 .orElseThrow(() -> new SshFailure(SshFailure.Kind.NO_ACCESS, "No such conversation."));
-        if (!access.existsById_HostIdAndId_UserId(c.hostId(), user.id())) {
-            closeFor(user.id(), c.hostId());
-            throw new SshFailure(SshFailure.Kind.NO_ACCESS, "You no longer have access to this host.");
+        if (!access.existsById_HostIdAndId_UserIdAndId_Account(c.hostId(), user.id(), c.account())) {
+            closeFor(user.id(), c.hostId(), c.account());
+            throw new SshFailure(SshFailure.Kind.NO_ACCESS, "You no longer have access to " + c.account() + " on this host.");
         }
         Host host = hosts.findById(c.hostId()).orElseThrow(() -> new SshFailure(SshFailure.Kind.NO_ACCESS, "The host no longer exists."));
-        return byConversation.computeIfAbsent(c.id(), k -> new ShellSession(host, user.id(), connector));
+        return byConversation.computeIfAbsent(c.id(), k -> new ShellSession(host, c.account(), user.id(), connector));
     }
 
     public boolean exists(UUID conversationId) {
@@ -54,10 +54,18 @@ public class ShellSessions {
         return s != null && s.attached();
     }
 
-    public void closeFor(UUID userId, UUID hostId) {
+    public void closeFor(UUID userId, UUID hostId, String account) {
         byConversation.entrySet().removeIf(e -> {
             ShellSession s = e.getValue();
-            if (s.userId().equals(userId) && s.host().id().equals(hostId)) { s.close(); return true; }
+            if (s.userId().equals(userId) && s.host().id().equals(hostId) && s.account().equals(account)) { s.close(); return true; }
+            return false;
+        });
+    }
+
+    public void closeAccount(UUID hostId, String account) {
+        byConversation.entrySet().removeIf(e -> {
+            ShellSession s = e.getValue();
+            if (s.host().id().equals(hostId) && s.account().equals(account)) { s.close(); return true; }
             return false;
         });
     }

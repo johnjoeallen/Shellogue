@@ -18,8 +18,16 @@ interface HostRepository extends JpaRepository<Host, UUID> {
 
 interface HostAccessRepository extends JpaRepository<HostAccess, HostAccess.Key> {
     List<HostAccess> findAllById_HostId(UUID hostId);
+    List<HostAccess> findAllById_HostIdAndId_UserId(UUID hostId, UUID userId);
     boolean existsById_HostIdAndId_UserId(UUID hostId, UUID userId);
+    boolean existsById_HostIdAndId_UserIdAndId_Account(UUID hostId, UUID userId, String account);
 }
+
+interface HostAccountRepository extends JpaRepository<HostAccount, HostAccount.Key> {
+    List<HostAccount> findAllById_HostIdOrderById_Account(UUID hostId);
+}
+
+interface AdminKeyRepository extends JpaRepository<AdminKey, UUID> { }
 
 interface UserHostKeyRepository extends JpaRepository<UserHostKey, UserHostKey.Key> { }
 

@@ -7,12 +7,20 @@ Status: accepted as a temporary measure
 The plan has a separate signer process holding per-user, per-host keys, signing only for approved grants.
 That does not exist yet. For now the web app generates one Ed25519 key per (user, host), stores the private
 key in `user_host_key` encrypted with AES-256-GCM under a key derived from `SHELLOGUE_SECRET`, and uses it
-directly. An administrator installs the public key (shown on the host page) in the account's
-`authorized_keys`, and grants the user access to the host (`host_access`).
+directly. A grant is (Shellogue user, host, target account) (`host_access`), and only accounts on the host's
+list (`host_account`) can be granted.
+
+Keys reach the target in one of two ways. Either an administrator installs the public key by hand, or the
+host has a management account: Shellogue connects as it with the administrator's own key pair (`admin_key`,
+encrypted the same way) and runs `sudo -n /usr/local/sbin/shellogue-authkeys <account>`, feeding the keys on
+standard input. The sudoers rule names only that script. The script replaces just the lines tagged
+`shellogue:<user>` in that account's `authorized_keys`, refuses `root` and system accounts, and rejects any
+line that is not a plain ed25519 key (so no `command=` or `from=` options). Keys are installed again after
+every grant or removal, so removing access also removes the key from the target.
 
 What this does not give you, and the plan requires: a compromised web app can use every stored key (it
-holds the secret), there is no request and approval flow, and no per-grant revoke on the target. Removing a
-user's access ends their live shells and stops new ones, but leaves the public key on the target.
+holds the secret), there is no request and approval flow, and the administrator's key is a standing credential for the management account. Removing a
+user's access ends their live shells and stops new ones; the key is removed from the target too when the host has a management account, and stays there otherwise.
 
 If `SHELLOGUE_SECRET` is unset a random key is made at startup: stored keys become unreadable after a
 restart and are replaced, so the public keys must be installed again. Replace all of this with the signer.

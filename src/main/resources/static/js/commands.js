@@ -2,7 +2,7 @@
 export const COMMANDS = [
   { name: 'help', args: '', summary: 'Open help and command discovery' },
   { name: 'hosts', args: '', summary: 'List authorised host profiles' },
-  { name: 'connect', args: '<host>', summary: 'Connect or open a conversation on a host' },
+  { name: 'connect', args: '<host> [account]', summary: 'Connect or open a conversation on a host' },
   { name: 'disconnect', args: '', summary: 'Close the current SSH connection' },
   { name: 'sessions', args: '', summary: 'List active conversations and sessions' },
   { name: 'visual', args: '', summary: 'Toggle graphical output' },

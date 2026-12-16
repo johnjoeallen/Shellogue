@@ -38,23 +38,24 @@ public class ShellApiController {
 
     @GetMapping("/api/hosts")
     List<Map<String, Object>> hosts(Principal p) {
-        return hosts.accessibleTo(user(p).id()).stream()
-                .map(h -> Map.<String, Object>of("id", h.id().toString(), "name", h.name(), "hostname", h.hostname(), "account", h.account(), "fingerprint", h.hostKeyFingerprint()))
+        UUID me = user(p).id();
+        return hosts.accessibleTo(me).stream()
+                .map(h -> Map.<String, Object>of("id", h.id().toString(), "name", h.name(), "hostname", h.hostname(),
+                        "accounts", hosts.accountsFor(me, h.id()), "fingerprint", h.hostKeyFingerprint()))
                 .toList();
     }
 
     @GetMapping("/api/conversations")
     List<Map<String, Object>> list(Principal p) {
         AppUser u = user(p);
-        var allowed = hosts.accessibleTo(u.id()).stream().map(Host::id).toList();
         return conversations.findAllByUserIdOrderByCreatedAtAsc(u.id()).stream()
-                .filter(c -> allowed.contains(c.hostId()))
-                .map(c -> Map.<String, Object>of("id", c.id().toString(), "title", c.title(),
+                .filter(c -> hosts.canUse(u.id(), c.hostId(), c.account()))
+                .map(c -> Map.<String, Object>of("id", c.id().toString(), "title", c.title(), "account", c.account(),
                         "host", hosts.find(c.hostId()).map(Host::name).orElse(""), "attached", sessions.exists(c.id())))
                 .toList();
     }
 
-    public record NewConversation(String host, String title) { }
+    public record NewConversation(String host, String account, String title) { }
 
     @PostMapping("/api/conversations")
     Map<String, Object> create(Principal p, @RequestBody NewConversation req) {
@@ -62,9 +63,12 @@ public class ShellApiController {
         Host h = hosts.findByName(req.host() == null ? "" : req.host())
                 .filter(x -> hosts.canUse(u.id(), x.id()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "no access to that host"));
+        List<String> mine = hosts.accountsFor(u.id(), h.id());
+        String account = req.account() == null || req.account().isBlank() ? (mine.size() == 1 ? mine.get(0) : "") : req.account();
+        if (!mine.contains(account)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "no access to that account");
         String title = req.title() == null || req.title().isBlank() ? "New conversation on " + h.name() : req.title().strip();
         if (title.length() > 80) title = title.substring(0, 80);
-        Conversation c = conversations.save(new Conversation(u.id(), h.id(), title));
-        return Map.of("id", c.id().toString(), "title", c.title(), "host", h.name());
+        Conversation c = conversations.save(new Conversation(u.id(), h.id(), account, title));
+        return Map.of("id", c.id().toString(), "title", c.title(), "host", h.name(), "account", account);
     }
 }

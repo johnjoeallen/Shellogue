@@ -1,0 +1,41 @@
+#!/bin/sh
+# shellogue-authkeys <account>
+#
+# Installed on a target host and run through sudo by Shellogue's management account. It replaces the
+# Shellogue-managed lines of <account>'s authorized_keys with the lines read from standard input and
+# leaves every other line alone. It accepts only plain ed25519 key lines tagged "shellogue:<user>", so a
+# caller cannot smuggle in options such as command= or from=.
+set -eu
+
+acct="${1:-}"
+case "$acct" in ''|root|*[!a-z0-9_-]*) echo "bad account" >&2; exit 2 ;; esac
+
+entry=$(getent passwd "$acct") || { echo "no such account" >&2; exit 3; }
+uid=$(echo "$entry" | cut -d: -f3)
+home=$(echo "$entry" | cut -d: -f6)
+[ "$uid" -ge 1000 ] || { echo "refusing system account" >&2; exit 3; }
+[ -d "$home" ] || { echo "no home directory" >&2; exit 3; }
+
+umask 077
+dir="$home/.ssh"
+file="$dir/authorized_keys"
+mkdir -p "$dir"
+tmp=$(mktemp "$dir/.shellogue.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+if [ -f "$file" ]; then grep -v ' shellogue:[A-Za-z0-9._-]*$' "$file" > "$tmp" || true; fi
+
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+        ssh-ed25519\ [A-Za-z0-9+/=]*\ shellogue:[A-Za-z0-9._-]*) printf '%s\n' "$line" >> "$tmp" ;;
+        *) echo "rejected a line that is not a Shellogue ed25519 key" >&2; exit 4 ;;
+    esac
+done
+
+group=$(id -gn "$acct")
+chown "$acct:$group" "$dir" "$tmp"
+chmod 700 "$dir"
+chmod 600 "$tmp"
+mv -f "$tmp" "$file"
+trap - EXIT

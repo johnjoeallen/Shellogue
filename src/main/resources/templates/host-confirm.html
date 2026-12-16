@@ -9,7 +9,7 @@
 <body>
   <main class="wide">
     <h1 th:text="${mode == 'add'} ? 'Pin this host key?' : 'Host key check'">Pin this host key?</h1>
-    <p><strong th:text="${name}">host</strong> · <span th:text="${hostname + ':' + port}">host:22</span> · account <code th:text="${account}">account</code></p>
+    <p><strong th:text="${name}">host</strong> · <span th:text="${hostname + ':' + port}">host:22</span><span th:if="${management != ''}"> · management account <code th:text="${management}">account</code></span></p>
     <div class="alert warn" th:if="${mode == 'repin' and changed}">The key presented by this host is <strong>different</strong> from the pinned key. Only accept it if you know the host was rebuilt or re-keyed. Live shells on this host will be closed.</div>
     <div class="alert ok" th:if="${mode == 'repin' and !changed}">The host presents the pinned key.</div>
     <p>Fingerprint presented now:<br><code th:text="${fingerprint}">SHA256:</code></p>
@@ -18,7 +18,7 @@
       <input type="hidden" name="name" th:value="${name}" th:if="${mode == 'add'}">
       <input type="hidden" name="hostname" th:value="${hostname}" th:if="${mode == 'add'}">
       <input type="hidden" name="port" th:value="${port}" th:if="${mode == 'add'}">
-      <input type="hidden" name="account" th:value="${account}" th:if="${mode == 'add'}">
+      <input type="hidden" name="management" th:value="${management}" th:if="${mode == 'add'}">
       <input type="hidden" name="key" th:value="${key}">
       <input type="hidden" name="fingerprint" th:value="${fingerprint}">
       <button type="submit" th:text="${mode == 'add'} ? 'Pin this key and add the host' : 'Accept the new key'">Pin</button>

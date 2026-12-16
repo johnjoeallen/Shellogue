@@ -10,6 +10,7 @@ import java.security.KeyPair;
 import java.security.PublicKey;
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -39,12 +40,14 @@ public class SshConnector {
     private final EgressPolicy egress;
     private final KeyCipher cipher;
     private final UserHostKeyRepository keys;
+    private final AdminKeyRepository adminKeys;
     private final SshClient client;
 
-    SshConnector(EgressPolicy egress, KeyCipher cipher, UserHostKeyRepository keys) {
+    SshConnector(EgressPolicy egress, KeyCipher cipher, UserHostKeyRepository keys, AdminKeyRepository adminKeys) {
         this.egress = egress;
         this.cipher = cipher;
         this.keys = keys;
+        this.adminKeys = adminKeys;
         this.client = SshClient.setUpDefaultClient();
         this.client.start();
     }
@@ -73,8 +76,19 @@ public class SshConnector {
         return new Scanned(PublicKeyEntry.toString(key), KeyUtils.getFingerPrint(key));
     }
 
-    /** Opens an authenticated session for this user on this host. The caller closes it. */
-    public ClientSession connect(Host host, UUID userId) {
+    /** Opens an authenticated session for this user on this host as the given account. The caller closes it. */
+    public ClientSession connect(Host host, String account, UUID userId) {
+        return open(host, account, () -> keyPairFor(host, userId));
+    }
+
+    /** Opens a session as the host's management account using this administrator's key. The caller closes it. */
+    public ClientSession connectManagement(Host host, UUID adminId) {
+        if (host.managementAccount() == null) throw new SshFailure(SshFailure.Kind.NO_ACCESS, "This host has no management account.");
+        return open(host, host.managementAccount(), () -> adminKeyPair(adminId));
+    }
+
+    /** The identity is produced only after the host key has been verified. */
+    private ClientSession open(Host host, String account, java.util.function.Supplier<KeyPair> identity) {
         InetAddress address;
         try {
             address = egress.resolve(host.hostname());
@@ -83,9 +97,11 @@ public class SshConnector {
         }
         PublicKey pinned = parse(host.hostKey());
         AtomicBoolean keyRejected = new AtomicBoolean();
+        CountDownLatch decided = new CountDownLatch(1);
         ServerKeyVerifier verifier = (s, remote, presented) -> {
             boolean same = KeyUtils.compareKeys(pinned, presented);
             if (!same) keyRejected.set(true);
+            decided.countDown();
             return same;
         };
         SshClient c = SshClient.setUpDefaultClient();
@@ -93,14 +109,18 @@ public class SshConnector {
         c.start();
         ClientSession session = null;
         try {
-            session = c.connect(host.account(), new InetSocketAddress(address, host.port())).verify(TIMEOUT_SECONDS, TimeUnit.SECONDS).getSession();
-            session.addPublicKeyIdentity(keyPairFor(host, userId));
+            session = c.connect(account, new InetSocketAddress(address, host.port())).verify(TIMEOUT_SECONDS, TimeUnit.SECONDS).getSession();
+            // Wait for the verdict on the host key before touching any key material of ours.
+            if (!decided.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw new IOException("timed out waiting for the host key");
+            if (keyRejected.get()) throw new IOException("host key rejected");
+            session.addPublicKeyIdentity(identity.get());
             session.auth().verify(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             ClientSession ready = session;
             // Stop the private client when this session closes.
             ready.addCloseFutureListener(f -> c.stop());
             return ready;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             closeQuietly(session);
             c.stop();
             String m = String.valueOf(rootMessage(e)).toLowerCase();
@@ -108,7 +128,7 @@ public class SshConnector {
                 throw new SshFailure(SshFailure.Kind.HOST_KEY_CHANGED, "The host key presented by " + host.name() + " does not match the pinned key. An administrator must review it.", e);
             }
             if (m.contains("no more authentication methods") || m.contains("authentication") || m.contains("auth fail")) {
-                throw new SshFailure(SshFailure.Kind.AUTH_FAILED, "The host refused this user's key. The public key may not be installed for " + host.account() + " on " + host.name() + ".", e);
+                throw new SshFailure(SshFailure.Kind.AUTH_FAILED, "The host refused the key for " + account + " on " + host.name() + ". The public key may not be installed for that account.", e);
             }
             if (m.contains("refused")) throw new SshFailure(SshFailure.Kind.REFUSED, "Connection refused by " + host.name() + ".", e);
             throw new SshFailure(SshFailure.Kind.UNREACHABLE, "Could not reach " + host.name() + " (" + rootMessage(e) + ").", e);
@@ -139,28 +159,58 @@ public class SshConnector {
         return keys.findById(new UserHostKey.Key(host.id(), userId)).orElseThrow().publicKey();
     }
 
+    /** The administrator's own public key, to be installed on hosts' management accounts; created on first use. */
+    public String adminPublicKey(UUID adminId) {
+        adminKeyPair(adminId);
+        return adminKeys.findById(adminId).orElseThrow().publicKey();
+    }
+
     private synchronized KeyPair keyPairFor(Host host, UUID userId) {
         var id = new UserHostKey.Key(host.id(), userId);
         var stored = keys.findById(id);
         if (stored.isPresent()) {
-            byte[] pem = cipher.decrypt(stored.get().privateKey());
-            if (pem != null) {
-                try {
-                    var pairs = SecurityUtils.loadKeyPairIdentities(null, NamedResource.ofName("shellogue"),
-                            new ByteArrayInputStream(pem), FilePasswordProvider.EMPTY);
-                    return pairs.iterator().next();
-                } catch (Exception e) {
-                    throw new IllegalStateException("Stored key is unreadable", e);
-                }
-            }
+            KeyPair kp = load(stored.get().privateKey());
+            if (kp != null) return kp;
             keys.deleteById(id); // encrypted under a previous secret: replace it
         }
+        var fresh = generate("shellogue-" + host.name());
+        keys.save(new UserHostKey(host.id(), userId, PublicKeyEntry.toString(fresh.pair().getPublic()), fresh.encryptedPrivate()));
+        return fresh.pair();
+    }
+
+    private synchronized KeyPair adminKeyPair(UUID adminId) {
+        var stored = adminKeys.findById(adminId);
+        if (stored.isPresent()) {
+            KeyPair kp = load(stored.get().privateKey());
+            if (kp != null) return kp;
+            adminKeys.deleteById(adminId);
+        }
+        var fresh = generate("shellogue-admin");
+        adminKeys.save(new AdminKey(adminId, PublicKeyEntry.toString(fresh.pair().getPublic()), fresh.encryptedPrivate()));
+        return fresh.pair();
+    }
+
+    /** The stored key pair, or null if it was encrypted under a previous secret. */
+    private KeyPair load(String encrypted) {
+        byte[] pem = cipher.decrypt(encrypted);
+        if (pem == null) return null;
+        try {
+            var pairs = SecurityUtils.loadKeyPairIdentities(null, NamedResource.ofName("shellogue"),
+                    new ByteArrayInputStream(pem), FilePasswordProvider.EMPTY);
+            return pairs.iterator().next();
+        } catch (Exception e) {
+            throw new IllegalStateException("Stored key is unreadable", e);
+        }
+    }
+
+    private record Fresh(KeyPair pair, String encryptedPrivate) { }
+
+    private Fresh generate(String comment) {
         try {
             KeyPair kp = KeyUtils.generateKeyPair(KeyPairProvider.SSH_ED25519, 256);
             ByteArrayOutputStream pem = new ByteArrayOutputStream();
-            OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(kp, "shellogue-" + host.name(), null, pem);
-            keys.save(new UserHostKey(host.id(), userId, PublicKeyEntry.toString(kp.getPublic()), cipher.encrypt(pem.toByteArray())));
-            return kp;
+            OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(kp, comment, null, pem);
+            return new Fresh(kp, cipher.encrypt(pem.toByteArray()));
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }

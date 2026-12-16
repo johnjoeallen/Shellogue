@@ -122,13 +122,14 @@ class ShellSocketTests {
     @Test
     void theBrowserCanAttachRunAndIsCutOffWhenAccessIsRemoved() throws Exception {
         var scanned = connector.scan("127.0.0.1", target.getMappedPort(22), "tester");
-        Host host = hosts.add("harness", "127.0.0.1", target.getMappedPort(22), "tester", scanned.key(), scanned.fingerprint());
+        Host host = hosts.add("harness", "127.0.0.1", target.getMappedPort(22), null, scanned.key(), scanned.fingerprint());
+        hosts.addAccount(host.id(), "tester");
         var created = accounts.createUser("carol", "carol@example.com", false);
         assertThat(accounts.changeCredentials("carol", created.temporaryPassword(), "", "a long carol passphrase", "a long carol passphrase")).isNull();
-        hosts.grant(host.id(), created.user().id());
+        hosts.grant(host.id(), created.user().id(), "tester");
         String pub = connector.publicKeyFor(host, created.user().id());
         target.execInContainer("sh", "-c", "mkdir -p /home/tester/.ssh && echo '" + pub + "' > /home/tester/.ssh/authorized_keys && chown -R tester /home/tester/.ssh && chmod 700 /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys");
-        Conversation conv = conversations.save(new Conversation(created.user().id(), host.id(), "t"));
+        Conversation conv = conversations.save(new Conversation(created.user().id(), host.id(), "tester", "t"));
 
         // Not signed in, or from another site: the handshake is refused.
         assertThatThrownBy(() -> open(null, null, new LinkedBlockingQueue<>())).isInstanceOf(Exception.class);
@@ -153,7 +154,7 @@ class ShellSocketTests {
         // Revoking access ends a command that is running right now.
         ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "3", "cmd", "sleep 300")), true);
         Thread.sleep(500);
-        hosts.revoke(host.id(), created.user().id());
+        hosts.revoke(host.id(), created.user().id(), "tester");
         assertThat(next(in, "end").path("exit").asInt()).isEqualTo(-1);
         ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "4", "cmd", "echo again")), true);
         assertThat(next(in, "error").path("kind").asString()).isEqualTo("NO_ACCESS");

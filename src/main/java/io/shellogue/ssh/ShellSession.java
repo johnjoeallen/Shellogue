@@ -40,6 +40,7 @@ public class ShellSession {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Host host;
+    private final String account;
     private final UUID userId;
     private final SshConnector connector;
 
@@ -72,13 +73,15 @@ public class ShellSession {
         return b;
     }
 
-    public ShellSession(Host host, UUID userId, SshConnector connector) {
+    public ShellSession(Host host, String account, UUID userId, SshConnector connector) {
         this.host = host;
+        this.account = account;
         this.userId = userId;
         this.connector = connector;
     }
 
     public Host host() { return host; }
+    public String account() { return account; }
     public UUID userId() { return userId; }
     public Instant lastUsed() { return lastUsed; }
     public synchronized boolean attached() { return channel != null && channel.isOpen(); }
@@ -89,7 +92,7 @@ public class ShellSession {
     public synchronized boolean ensureOpen() {
         if (attached()) return false;
         closeQuietly();
-        ClientSession s = connector.connect(host, userId);
+        ClientSession s = connector.connect(host, account, userId);
         try {
             ChannelShell ch = s.createShellChannel();
             ch.setUsePty(false);

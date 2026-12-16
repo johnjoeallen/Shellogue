@@ -12,12 +12,12 @@
     <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/users}">Users</a></p>
     <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
     <table>
-      <thead><tr><th>Name</th><th>Address</th><th>Account</th><th>Pinned key</th></tr></thead>
+      <thead><tr><th>Name</th><th>Address</th><th>Management account</th><th>Pinned key</th></tr></thead>
       <tbody>
         <tr th:each="h : ${hosts}">
           <td><a th:href="@{/admin/hosts/{id}(id=${h.id()})}" th:text="${h.name()}">host</a></td>
           <td th:text="${h.hostname() + ':' + h.port()}">host:22</td>
-          <td th:text="${h.account()}">account</td>
+          <td><code th:text="${h.managementAccount() != null} ? ${h.managementAccount()} : 'none (keys installed by hand)'">account</code></td>
           <td><code th:text="${h.hostKeyFingerprint()}">SHA256:</code></td>
         </tr>
         <tr th:if="${hosts.isEmpty()}"><td colspan="4" class="muted">No hosts yet.</td></tr>
@@ -32,8 +32,9 @@
       <input id="hostname" name="hostname" type="text" autocomplete="off" required>
       <label for="port">Port</label>
       <input id="port" name="port" type="text" value="22" autocomplete="off" required>
-      <label for="account">Account on the host</label>
-      <input id="account" name="account" type="text" autocomplete="off" required>
+      <label for="management">Management account (optional)</label>
+      <input id="management" name="management" type="text" autocomplete="off" placeholder="e.g. shellogue-admin">
+      <p class="muted">An account on the host with sudo rights to manage authorized_keys, reached with an administrator's key. Leave blank to install keys by hand. You add the accounts users may connect as on the next page.</p>
       <button type="submit">Fetch host key</button>
     </form>
   </main>

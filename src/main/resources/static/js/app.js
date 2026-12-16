@@ -92,10 +92,10 @@ const handlers = {
     h('code', { text: '/' + x.name + (x.args ? ' ' + x.args : '') }), h('span', { text: x.summary }))),
     h('p', { class: 'muted', text: 'Anything else runs in the remote shell, including inputs such as /usr/bin/java. Prefix with \\ to force a literal shell command, e.g. \\/visual or \\? .' }))),
   hosts: (c) => note(c, 'Authorised hosts', () => h('div', { class: 'help' }, state.hosts.map((x) => h('div', { class: 'help-row' },
-    h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.state}` }))))),
+    h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.live ? 'as ' + x.accounts.join(', ') : x.state}` }))))),
   connect: (c, args) => {
     const host = hostOf(args[0] || '');
-    if (host && host.live) { openHost(host.name); return; }
+    if (host && host.live) { openHost(host.name, args[1]); return; }
     if (!host) return note(c, 'Unknown host', args[0] ? `"${args[0]}" is not in the host inventory. Use /hosts to list authorised hosts.` : 'Usage: /connect <host>', 'error');
     host.state = 'connected';
     let target = state.conversations.find((x) => x.host === host.name);
@@ -122,7 +122,7 @@ const handlers = {
     if (!w) return note(c, 'Nothing to stop', 'There is no running watch in this conversation.');
     stopWatch(w);
   },
-  pin: (c) => { const b = target(c); if (!b) return; pin(b); },
+  pin: (c) => { if (visualOff(c, '/pin')) return; const b = target(c); if (!b) return; pin(b); },
   export: (c, args) => {
     const b = target(c);
     if (!b) return;
@@ -154,6 +154,12 @@ function route(conv, raw) {
 }
 
 // ---------- retrospective visualisation ----------
+function visualOff(conv, what) {
+  if (conv.visual) return false;
+  note(conv, 'Visualisation is off', `${what} needs visualisation. Turn it on with /visual, then run the command again.`, 'error');
+  return true;
+}
+
 function target(conv) {
   const eligible = (b) => b.type === 'out' && b.dataset && !b.running;
   const b = state.selected && conv.blocks.includes(state.selected) && eligible(state.selected) ? state.selected : [...conv.blocks].reverse().find(eligible);
@@ -162,6 +168,7 @@ function target(conv) {
 }
 
 function retro(conv, view, args = []) {
+  if (visualOff(conv, `/${view}`)) return;
   const b = target(conv);
   if (!b) return;
   if (!setView(b, view)) note(conv, `Cannot render as ${view}`, `This output is a ${b.dataset.kind}; ${view} does not apply. Raw output is unchanged.`, 'error');
@@ -189,8 +196,11 @@ function renderView(b) {
 }
 
 function pin(b) {
-  state.pins.push({ title: b.dataset?.title || b.cmd, host: b.host, block: b });
-  note(active(), 'Pinned', `Pinned "${b.dataset?.title || b.cmd}" to the dashboard.`);
+  const title = b.dataset?.title || b.cmd;
+  const i = state.pins.findIndex((p) => p.block === b);
+  if (i >= 0) { state.pins.splice(i, 1); refreshBlock(b); return; }
+  state.pins.push({ title, host: b.host, block: b });
+  refreshBlock(b);
 }
 
 function exportCsv(b) {
@@ -242,11 +252,21 @@ function blockBody(b) {
   }
 }
 
+function pinButton(b) {
+  const on = state.pins.some((p) => p.block === b);
+  const icon = s('svg', { viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': 'true', fill: on ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    s('path', { d: 'M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z' }), s('path', { d: 'M12 14v7' }));
+  return h('button', { class: 'pin-btn' + (on ? ' on' : ''), title: on ? 'Unpin from dashboard' : 'Pin to dashboard', 'aria-label': on ? 'Unpin from dashboard' : 'Pin to dashboard', 'aria-pressed': on ? 'true' : 'false', onclick: (e) => { e.stopPropagation(); pin(b); } }, icon);
+}
+
 function outputCard(b) {
   const status = b.running ? 'running…' : `exit ${b.exit}`;
   const ts = state.timestamps && b.started ? [` · ${b.host} · `, h('span', { class: 'ts', text: formatTime(b.started) })] : [` · ${b.host}`];
   const dur = b.durationMs !== undefined ? ` · ${formatDuration(b.durationMs)}` : '';
-  const views = ['raw', ...viewsFor(b)];
+  // Visualisation controls are offered only while /visual is on, or on a block that was rendered visually.
+  const owner = state.conversations.find((c) => c.blocks.includes(b));
+  const offerVisual = !!b.dataset && (owner?.visual || b.view !== 'raw');
+  const views = offerVisual ? ['raw', ...viewsFor(b)] : [];
   const label = { raw: 'Raw', table: 'Table', chart: 'Chart', tree: 'Tree' };
   const showTitle = b.view !== 'raw' && b.dataset;
   const failed = !b.running && b.exit !== 0;
@@ -254,15 +274,15 @@ function outputCard(b) {
     class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : ''),
     onclick: () => { if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); } },
   },
+  offerVisual && !b.running ? pinButton(b) : null,
   h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur),
   showTitle ? h('h3', { text: b.dataset.title }) : null,
   h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
   b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
     ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && ((v === 'chart' && b.dataset?.adapter !== 'ps' && b.dataset?.kind !== 'tree') || (v === 'tree') || (v === 'table' && b.dataset?.adapter === 'ps'))) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
     h('button', { class: 'chip', text: 'Copy', onclick: (e) => { e.stopPropagation(); navigator.clipboard?.writeText(b.raw); } }),
-    b.dataset?.kind === 'table' ? h('button', { class: 'chip', text: 'Export', onclick: (e) => { e.stopPropagation(); exportCsv(b); } }) : null,
-    b.dataset ? h('button', { class: 'chip', text: 'Pin', onclick: (e) => { e.stopPropagation(); pin(b); } }) : null,
-    h('span', { class: 'toolbar-note', text: b.dataset ? 'Structured · raw output kept' : 'Raw text (no parser matched)' })),
+    offerVisual && b.dataset.kind === 'table' ? h('button', { class: 'chip', text: 'Export', onclick: (e) => { e.stopPropagation(); exportCsv(b); } }) : null,
+    offerVisual ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
   ));
 }
 
@@ -356,7 +376,7 @@ function renderDashboard() {
       h('h4', { text: 'CPU history · 5-minute sample (simulated)' }),
       renderLines([{ values: samplePoints(30, 20, 25), colour: 'var(--teal)' }, { values: samplePoints(30, 45, 25), colour: 'var(--blue)' }])),
     ...state.pins.map((p) => h('div', { class: 'card' }, h('div', { class: 'meta', text: `Pinned · ${p.host}` }), h('h3', { text: p.title }), renderView(p.block))),
-    state.pins.length ? null : h('p', { class: 'muted', text: 'Pin output with the Pin button or /pin to build a dashboard.' })));
+    state.pins.length ? null : h('p', { class: 'muted', text: 'Pin output with the pin icon on a panel or /pin to build a dashboard.' })));
 }
 
 function renderKeys() {
@@ -389,7 +409,7 @@ function updateHeader() {
   badge.textContent = c.live ? 'Live' : 'Demo · simulated data';
   badge.classList.toggle('live', c.live);
   if (c.live) {
-    sub.textContent = `${hostOf(c.host)?.account || ''}@${c.host}:${c.shell.cwd}`;
+    sub.textContent = `${c.account || hostOf(c.host)?.account || ''}@${c.host}:${c.shell.cwd}`;
     const label = { connected: 'SSH connected', connecting: 'Connecting…', new: 'Not connected yet', disconnected: 'Disconnected' }[c.status] || c.status;
     status.replaceChildren(h('span', { class: 'dot ' + (c.status === 'connected' ? 'up' : 'down') }), label);
     return;
@@ -411,10 +431,12 @@ function renderNav() {
   const nav = clear(document.getElementById('nav'));
   nav.append(
     h('div', { class: 'nav-title', text: 'Hosts' }),
-    ...state.hosts.map((x) => h('button', {
-      class: 'nav-item host' + (state.view === 'conversation' && active().host === x.name ? ' current' : ''),
-      onclick: () => (x.live ? openHost(x.name) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name)).id)),
-    }, h('span', { class: 'dot ' + (x.live || x.state === 'connected' ? 'up' : 'down') }), x.name)),
+    // A live host appears once per account the user may connect as; demo hosts have no accounts.
+    ...state.hosts.flatMap((x) => (x.live ? x.accounts : [null]).map((acct) => h('button', {
+      class: 'nav-item host' + (state.view === 'conversation' && active().host === x.name && (acct === null || active().account === acct) ? ' current' : ''),
+      title: acct ? `Connect to ${x.name} as ${acct}` : undefined,
+      onclick: () => (x.live ? openHost(x.name, acct) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name)).id)),
+    }, h('span', { class: 'dot ' + (x.live || x.state === 'connected' ? 'up' : 'down') }), acct ? `${acct}@${x.name}` : x.name))),
     ...(state.live ? [] : [h('div', { class: 'hint', text: 'Demo hosts. Ask an administrator for access to a real host.' })]),
     h('div', { class: 'nav-title', text: 'Conversations' }),
     ...state.conversations.map((c) => h('button', {
@@ -601,22 +623,24 @@ function onServerMessage(m) {
 }
 
 /** Creates a conversation on a live host (server side), or throws. */
-async function createLive(name) {
-  const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name }) });
+async function createLive(name, account) {
+  const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name, account }) });
   if (!r.ok) throw new Error(String(r.status));
   return addLive(await r.json());
 }
 
 /** Opens the conversation for a live host, creating the first one if needed. */
-function openHost(name) {
-  const existing = state.conversations.find((c) => c.live && c.host === name);
+function openHost(name, account) {
+  const acct = account || hostOf(name)?.accounts?.[0];
+  const existing = state.conversations.find((c) => c.live && c.host === name && c.account === acct);
   if (existing) return openLive(existing);
-  createLive(name).then(openLive).catch(() => note(active(), 'Could not open a conversation', `You may not have access to ${name}.`, 'error'));
+  createLive(name, acct).then(openLive).catch(() => note(active(), 'Could not open a conversation', `You may not have access to ${acct}@${name}.`, 'error'));
 }
 
 function addLive(j) {
   const c = conversation(j.title, j.host);
   c.live = true;
+  c.account = j.account;
   c.serverId = j.id;
   c.shell.cwd = '';
   return c;
@@ -634,7 +658,7 @@ async function loadLive() {
   ]);
   if (!hosts.length) return false;
   state.live = true;
-  state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, account: x.account, state: 'connected', live: true }));
+  state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true }));
   state.conversations = [];
   for (const c of convs) addLive(c);
   return true;
@@ -706,7 +730,7 @@ function startDemo() {
   if (!live) return startDemo();
   let first = state.conversations[0];
   if (!first) {
-    try { first = await createLive(state.hosts[0].name); } catch { return startDemo(); }
+    try { first = await createLive(state.hosts[0].name, state.hosts[0].account); } catch { return startDemo(); }
   }
   state.activeId = first.id;
   render();

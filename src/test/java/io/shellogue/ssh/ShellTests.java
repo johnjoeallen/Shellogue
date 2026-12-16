@@ -68,6 +68,8 @@ class ShellTests {
     @Autowired ShellSessions sessions;
     @Autowired ConversationRepository conversations;
     @Autowired AccountService accounts;
+    @Autowired AccessProvisioner provisioner;
+    @Autowired ShellApiController api;
 
     static Host host;
     static AppUser alice;
@@ -95,18 +97,19 @@ class ShellTests {
     void adminPinsTheHostKeyAndGrantsAccess() throws Exception {
         var scanned = connector.scan("127.0.0.1", target.getMappedPort(22), "tester");
         assertThat(scanned.fingerprint()).startsWith("SHA256:");
-        host = hosts.add("harness", "127.0.0.1", target.getMappedPort(22), "tester", scanned.key(), scanned.fingerprint());
+        host = hosts.add("harness", "127.0.0.1", target.getMappedPort(22), "shellogue-admin", scanned.key(), scanned.fingerprint());
+        hosts.addAccount(host.id(), "tester");
 
         alice = accounts.createUser("alice", "alice@example.com", false).user();
         bob = accounts.createUser("bob", "bob@example.com", false).user();
-        hosts.grant(host.id(), alice.id());
+        hosts.grant(host.id(), alice.id(), "tester");
 
         String pub = connector.publicKeyFor(host, alice.id());
         assertThat(pub).startsWith("ssh-ed25519 ");
         var r = target.execInContainer("sh", "-c", "mkdir -p /home/tester/.ssh && echo '" + pub + "' > /home/tester/.ssh/authorized_keys"
                 + " && chown -R tester /home/tester/.ssh && chmod 700 /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys");
         assertThat(r.getExitCode()).as(r.getStderr()).isZero();
-        conv = conversations.save(new Conversation(alice.id(), host.id(), "test"));
+        conv = conversations.save(new Conversation(alice.id(), host.id(), "tester", "test"));
     }
 
     @Test
@@ -194,7 +197,7 @@ class ShellTests {
     @Test
     @Order(7)
     void aUserWithoutAccessCannotGetAShell() {
-        var bobConv = conversations.save(new Conversation(bob.id(), host.id(), "bob"));
+        var bobConv = conversations.save(new Conversation(bob.id(), host.id(), "tester", "bob"));
         assertThatThrownBy(() -> sessions.forUser("bob", bobConv.id())).isInstanceOf(SshFailure.class)
                 .extracting(e -> ((SshFailure) e).kind()).isEqualTo(SshFailure.Kind.NO_ACCESS);
         assertThatThrownBy(() -> sessions.forUser("bob", conv.id())).as("someone else's conversation").isInstanceOf(SshFailure.class);
@@ -204,8 +207,8 @@ class ShellTests {
     @Test
     @Order(8)
     void aUserWhoseKeyIsNotInstalledIsRefused() {
-        hosts.grant(host.id(), bob.id());
-        var bobConv = conversations.save(new Conversation(bob.id(), host.id(), "bob2"));
+        hosts.grant(host.id(), bob.id(), "tester");
+        var bobConv = conversations.save(new Conversation(bob.id(), host.id(), "tester", "bob2"));
         ShellSession s = sessions.forUser("bob", bobConv.id());
         assertThatThrownBy(s::ensureOpen).isInstanceOf(SshFailure.class)
                 .extracting(e -> ((SshFailure) e).kind()).isEqualTo(SshFailure.Kind.AUTH_FAILED);
@@ -223,7 +226,7 @@ class ShellTests {
             public void finished(int e, String c, long ms, String n) { exit[0] = e; done.countDown(); }
         });
         Thread.sleep(300);
-        hosts.revoke(host.id(), alice.id());
+        hosts.revoke(host.id(), alice.id(), "tester");
         assertThat(done.await(10, TimeUnit.SECONDS)).as("revoking mid-command ends it").isTrue();
         assertThat(exit[0]).isEqualTo(-1);
         assertThatThrownBy(() -> sessions.forUser("alice", conv.id())).isInstanceOf(SshFailure.class);
@@ -233,12 +236,77 @@ class ShellTests {
     @Order(10)
     void aChangedHostKeyBlocksTheConnection() throws Exception {
         var generated = org.apache.sshd.common.config.keys.KeyUtils.generateKeyPair(org.apache.sshd.common.keyprovider.KeyPairProvider.SSH_ED25519, 256);
-        hosts.grant(host.id(), alice.id());
+        hosts.grant(host.id(), alice.id(), "tester");
         // Pin a different key, as if the host had been replaced.
-        var other = new Host("other", "127.0.0.1", host.port(), "tester",
+        var other = new Host("other", "127.0.0.1", host.port(), null,
                 org.apache.sshd.common.config.keys.PublicKeyEntry.toString(generated.getPublic()), "SHA256:x");
-        assertThatThrownBy(() -> new ShellSession(other, alice.id(), connector).ensureOpen())
+        assertThatThrownBy(() -> new ShellSession(other, "tester", alice.id(), connector).ensureOpen())
                 .isInstanceOf(SshFailure.class)
-                .extracting(e -> ((SshFailure) e).kind()).isEqualTo(SshFailure.Kind.HOST_KEY_CHANGED);
+                .satisfies(e -> assertThat(((SshFailure) e).kind()).as(e.getMessage() + " / " + e.getCause()).isEqualTo(SshFailure.Kind.HOST_KEY_CHANGED));
+    }
+
+    @Test
+    @Order(11)
+    void theManagementAccountInstallsAndRemovesKeysAndLeavesOtherLinesAlone() throws Exception {
+        var admin = accounts.createUser("ops", "ops@example.com", true).user();
+        String handWritten = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHandWrittenKeyNotReal0000000000000000 handwritten";
+        sh("mkdir -p /home/tester/.ssh && echo '" + handWritten + "' > /home/tester/.ssh/authorized_keys"
+                + " && chown -R tester /home/tester/.ssh && chmod 700 /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys");
+        // The administrator's own key is what lets Shellogue reach the management account.
+        sh("mkdir -p /home/shellogue-admin/.ssh && echo '" + connector.adminPublicKey(admin.id()) + "' > /home/shellogue-admin/.ssh/authorized_keys"
+                + " && chown -R shellogue-admin /home/shellogue-admin/.ssh && chmod 700 /home/shellogue-admin/.ssh && chmod 600 /home/shellogue-admin/.ssh/authorized_keys");
+
+        var installed = provisioner.apply(host, admin.id());
+        assertThat(installed).allMatch(AccessProvisioner.Result::ok);
+        String file = sh("cat /home/tester/.ssh/authorized_keys");
+        assertThat(file).contains(handWritten).contains(" shellogue:alice");
+        assertThat(sessions.forUser("alice", conv.id()).ensureOpen()).as("the installed key works").isTrue();
+
+        hosts.revoke(host.id(), alice.id(), "tester");
+        assertThat(provisioner.apply(host, admin.id())).allMatch(AccessProvisioner.Result::ok);
+        file = sh("cat /home/tester/.ssh/authorized_keys");
+        assertThat(file).contains(handWritten).doesNotContain("shellogue:alice").contains("shellogue:bob");
+    }
+
+    @Test
+    @Order(12)
+    void theHelperRefusesAnythingButPlainShellogueKeysAndSystemAccounts() throws Exception {
+        String bad = "command=\"id\" ssh-ed25519 AAAA shellogue:alice";
+        var r = target.execInContainer("sh", "-c", "echo '" + bad + "' | sudo -n -u shellogue-admin sudo -n /usr/local/sbin/shellogue-authkeys tester");
+        assertThat(r.getExitCode()).isNotZero();
+        r = target.execInContainer("sh", "-c", "echo '' | sudo -n -u shellogue-admin sudo -n /usr/local/sbin/shellogue-authkeys root");
+        assertThat(r.getExitCode()).isNotZero();
+        assertThat(sh("cat /home/tester/.ssh/authorized_keys")).doesNotContain("command=");
+    }
+
+    @Test
+    @Order(13)
+    void usersOnlySeeAndOpenTheAccountsTheyWereGranted() {
+        hosts.addAccount(host.id(), "deploy");
+        hosts.grant(host.id(), alice.id(), "tester");
+        java.security.Principal asAlice = () -> "alice";
+        java.security.Principal asBob = () -> "bob";
+
+        assertThat(hosts.accountsFor(alice.id(), host.id())).containsExactly("tester");
+        assertThat(api.hosts(asAlice)).singleElement().satisfies(h -> assertThat(h.get("accounts")).isEqualTo(java.util.List.of("tester")));
+
+        assertThat(api.create(asAlice, new ShellApiController.NewConversation("harness", "tester", "ok")).get("account")).isEqualTo("tester");
+        assertThatThrownBy(() -> api.create(asAlice, new ShellApiController.NewConversation("harness", "deploy", "no")))
+                .as("an allowed account that alice was not granted").hasMessageContaining("no access");
+        assertThatThrownBy(() -> api.create(asAlice, new ShellApiController.NewConversation("harness", "root", "no")))
+                .as("an account that is not on the host's list").hasMessageContaining("no access");
+
+        hosts.revoke(host.id(), bob.id(), "tester"); // granted in an earlier test
+        hosts.grant(host.id(), bob.id(), "deploy");
+        assertThat(api.hosts(asBob)).singleElement().satisfies(h -> assertThat(h.get("accounts")).isEqualTo(java.util.List.of("deploy")));
+        assertThatThrownBy(() -> api.create(asBob, new ShellApiController.NewConversation("harness", "tester", "no"))).hasMessageContaining("no access");
+        assertThatThrownBy(() -> hosts.grant(host.id(), bob.id(), "postgres")).hasMessageContaining("allowed accounts");
+        assertThatThrownBy(() -> hosts.addAccount(host.id(), "root")).hasMessageContaining("root");
+    }
+
+    private static String sh(String command) throws Exception {
+        var r = target.execInContainer("sh", "-c", command);
+        assertThat(r.getExitCode()).as(r.getStderr()).isZero();
+        return r.getStdout();
     }
 }
