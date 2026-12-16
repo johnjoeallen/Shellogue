@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · users</title>
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1>Users</h1>
+    <p><a th:href="@{/}">Back to Shellogue</a></p>
+    <div class="alert warn" th:if="${admins < 2}">Only one administrator account exists. Create a second administrator so access can be recovered if this one is lost.</div>
+    <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
+    <div class="alert ok" th:if="${createdPassword != null}">
+      Created <strong th:text="${createdName}">user</strong>. One-time password (shown once, must be changed at first login):
+      <code th:text="${createdPassword}">password</code>
+    </div>
+    <table>
+      <thead><tr><th>Username</th><th>Email</th><th>Role</th><th>State</th></tr></thead>
+      <tbody>
+        <tr th:each="a : ${accounts}">
+          <td th:text="${a.username()}">admin</td>
+          <td th:text="${a.email() != null} ? ${a.email()} : '(not set yet)'">email</td>
+          <td th:text="${a.admin()} ? 'Administrator' : 'User'">role</td>
+          <td th:text="${!a.enabled()} ? 'Disabled' : (${a.mustChangePassword()} ? 'Must change password' : 'Active')">state</td>
+        </tr>
+      </tbody>
+    </table>
+    <h2>Create an account</h2>
+    <form method="post" th:action="@{/admin/users}">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="off" required>
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="off" required>
+      <label class="check"><input name="admin" type="checkbox" value="true"> Administrator</label>
+      <button type="submit">Create account</button>
+    </form>
+  </main>
+</body>
+</html>

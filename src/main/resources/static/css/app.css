@@ -132,3 +132,10 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 
 @media (max-width: 720px) { .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .sidebar { max-height: 30vh; } .demo-badge { display: none; } }
 @media (prefers-reduced-motion: no-preference) { .chip, .nav-item { transition: background .12s; } }
+
+.upd.notice { background: #3a3220; border-bottom-color: #6b5a2f; color: #f1d9a0; }
+.button-link { background: #6b5a2f; border-radius: 8px; padding: 3px 12px; color: #fff; text-decoration: none; font-weight: 700; }
+.who { margin-top: auto; padding: 14px 8px 0; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+.who + .ver { margin-top: 0; padding-top: 6px; }
+.who button { align-self: flex-start; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; color: var(--muted); font-size: 12px; }
+.who a { color: #9ec2ff; font-size: 12px; }

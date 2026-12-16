@@ -18,20 +18,23 @@ services:
     build: .
     labels:
       ignition.web: "true"
-    # environment:
-    #   DATABASE_URL: postgres://app:app@db:5432/app
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/app
+      SPRING_DATASOURCE_USERNAME: app
+      SPRING_DATASOURCE_PASSWORD: app
+    depends_on:
+      - db
 
-  # Uncomment to give the app a Postgres. Any image / registry works; a small
-  # blocklist applies. Data lives in a named volume, wiped when the app is
-  # stopped or the team is torn down.
-  # db:
-  #   image: postgres:16-alpine
-  #   environment:
-  #     POSTGRES_DB: app
-  #     POSTGRES_USER: app
-  #     POSTGRES_PASSWORD: app
-  #   volumes:
-  #     - dbdata:/var/lib/postgresql/data
+  # Postgres, reachable only by the app on the private network. Data lives in a
+  # named volume, wiped when the app is stopped or the team is torn down.
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    volumes:
+      - dbdata:/var/lib/postgresql/data
 
-# volumes:
-#   dbdata:
+volumes:
+  dbdata:

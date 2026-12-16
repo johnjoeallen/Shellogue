@@ -11,10 +11,15 @@
     <span>A new version of Shellogue is available.</span>
     <button id="updGo" type="button">Refresh</button>
   </div>
+  <div id="notice" class="upd notice" role="status" hidden>
+    <span>Only one administrator account exists. Create a second administrator so access can be recovered if this one is lost.</span>
+    <a class="button-link" href="/admin/users">Manage users</a>
+  </div>
   <div id="app" class="app">
     <aside class="sidebar" aria-label="Navigation">
       <div class="brand">Shellogue</div>
       <nav id="nav"></nav>
+      <div id="who" class="who"></div>
       <div id="ver" class="ver" title="Build running in this page"></div>
     </aside>
     <main class="main">

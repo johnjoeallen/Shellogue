@@ -486,6 +486,21 @@ document.getElementById('updGo').addEventListener('click', () => {
 });
 checkVersion();
 setInterval(() => { if (!document.hidden) checkVersion(); }, 30000);
+
+// ---------- who is signed in ----------
+fetch('/api/me', { cache: 'no-store', headers: { Accept: 'application/json' } })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((me) => {
+    if (!me) return;
+    const who = document.getElementById('who');
+    who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));
+    if (me.admin) who.append(h('a', { href: '/admin/users', text: 'Manage users' }));
+    who.append(h('button', { type: 'button', text: 'Sign out', onclick: () => {
+      fetch('/logout', { method: 'POST', headers: { [me.csrf.header]: me.csrf.token } }).finally(() => { location.href = '/login?out'; });
+    } }));
+    document.getElementById('notice').hidden = !me.warnings.includes('single-admin');
+  })
+  .catch(() => {});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // ---------- boot ----------

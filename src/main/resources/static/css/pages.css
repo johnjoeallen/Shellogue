@@ -1,0 +1,24 @@
+/* Server-rendered pages: sign in, account, user administration. */
+:root { --bg: #0f1722; --panel: #1f2c40; --panel-2: #26354c; --line: #2b3b53; --text: #e6edf6; --muted: #8fa0b8; --accent: #3b78d4; --red: #e0746b; --teal: #5bbfad; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: start center; padding: 8vh 16px; }
+main { width: 100%; max-width: 420px; background: var(--panel); border-radius: 14px; padding: 24px; }
+main.wide { max-width: 760px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 22px 0 8px; }
+p { margin: 8px 0; }
+.muted { color: var(--muted); }
+label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 12.5px; }
+input[type=text], input[type=email], input[type=password] { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; color: var(--text); font: inherit; }
+input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.check { display: flex; gap: 8px; align-items: center; margin: 12px 0; color: var(--text); font-size: 14px; }
+button, .button { display: inline-block; margin-top: 16px; width: 100%; background: var(--accent); border: 0; border-radius: 8px; padding: 10px; color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; }
+.alert { border-radius: 8px; padding: 9px 12px; margin: 12px 0; background: var(--panel-2); }
+.alert.error { border: 1px solid #6b3a39; color: #f3b1ab; }
+.alert.ok { border: 1px solid #2f6b60; color: var(--teal); }
+.alert.warn { border: 1px solid #6b5a2f; color: #e5b55d; }
+code { font-family: ui-monospace, Menlo, Consolas, monospace; background: var(--bg); padding: 2px 6px; border-radius: 6px; user-select: all; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+a { color: #9ec2ff; }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · sign in</title>
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main>
+    <h1>Shellogue</h1>
+    <p class="muted">Sign in</p>
+    <div class="alert error" th:if="${param.error != null}">Username or password not recognised.</div>
+    <div class="alert ok" th:if="${param.out != null}">Signed out.</div>
+    <form method="post" th:action="@{/login}">
+      <label for="username">Username or email</label>
+      <input id="username" name="username" type="text" autocomplete="username" autofocus required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>
