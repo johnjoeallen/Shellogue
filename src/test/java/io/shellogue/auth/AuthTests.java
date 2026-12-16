@@ -54,6 +54,7 @@ class AuthTests {
     @Autowired MockMvc mvc;
     @Autowired BootstrapService bootstrap;
     @Autowired AppUserRepository users;
+    @Autowired org.springframework.security.crypto.password.PasswordEncoder encoder;
 
     private MockHttpSession login(String username, String password) throws Exception {
         var result = mvc.perform(post("/login").with(csrf()).param("username", username).param("password", password)).andReturn();
@@ -164,5 +165,29 @@ class AuthTests {
         mvc.perform(post("/admin/users").session(u2).with(csrf()).param("username", "x1").param("email", "x@example.com")).andExpect(status().isForbidden());
         mvc.perform(get("/api/me").session(u2)).andExpect(jsonPath("$.admin").value(false)).andExpect(jsonPath("$.warnings").isEmpty());
         mvc.perform(get("/login")).andExpect(header().exists("Content-Security-Policy"));
+    }
+
+    @Test
+    @Order(7)
+    void aLostAdminPasswordCanBeResetAtStartup() throws Exception {
+        // The admin chose its own password in an earlier test and may have been locked out since.
+        var before = users.findByUsernameIgnoreCase("admin").orElseThrow();
+        assertThat(before.mustChangePassword()).isFalse();
+
+        new BootstrapService(users, encoder, "admin", "", "admin", true, true).run(null);
+
+        var after = users.findByUsernameIgnoreCase("admin").orElseThrow();
+        assertThat(after.mustChangePassword()).isTrue();
+        assertThat(after.admin()).isTrue();
+        assertThat(after.email()).as("email is kept").isEqualTo("admin@example.com");
+        mvc.perform(post("/login").with(csrf()).param("username", "admin").param("password", "correct horse battery staple"))
+                .andExpect(redirectedUrl("/login?error"));
+        MockHttpSession s = login("admin", "admin");
+        mvc.perform(get("/").session(s)).andExpect(redirectedUrl("/account"));
+        assertThat(users.count()).as("other accounts untouched").isGreaterThan(1);
+        // Without the setting, a restart changes nothing.
+        String hash = users.findByUsernameIgnoreCase("ordinary").orElseThrow().passwordHash();
+        new BootstrapService(users, encoder, "admin", "", "admin", true, false).run(null);
+        assertThat(users.findByUsernameIgnoreCase("ordinary").orElseThrow().passwordHash()).isEqualTo(hash);
     }
 }

@@ -67,6 +67,13 @@ public class AppUser {
         this.passwordChangedAt = Instant.now();
     }
 
+    /** Recovery: back to an enabled administrator whose password must be replaced at next login. */
+    public void restoreAdmin(String hash) {
+        this.admin = true;
+        this.enabled = true;
+        setTemporaryPassword(hash);
+    }
+
     /** A password somebody else generated: must be replaced at next login. */
     public void setTemporaryPassword(String hash) {
         this.passwordHash = hash;

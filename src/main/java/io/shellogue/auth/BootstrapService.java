@@ -37,19 +37,22 @@ public class BootstrapService implements ApplicationRunner {
     private final String passwordFile;
     private final String initialPassword;
     private final boolean enabled;
+    private final boolean resetAdmin;
     private volatile String oneTimePassword;
 
     public BootstrapService(AppUserRepository users, PasswordEncoder encoder,
                             @Value("${shellogue.bootstrap.admin-username:admin}") String username,
                             @Value("${shellogue.bootstrap.admin-password-file:}") String passwordFile,
                             @Value("${shellogue.bootstrap.admin-initial-password:admin}") String initialPassword,
-                            @Value("${shellogue.bootstrap.default-admin:true}") boolean enabled) {
+                            @Value("${shellogue.bootstrap.default-admin:true}") boolean enabled,
+                            @Value("${shellogue.bootstrap.reset-admin:false}") boolean resetAdmin) {
         this.users = users;
         this.encoder = encoder;
         this.username = username;
         this.passwordFile = passwordFile;
         this.initialPassword = initialPassword;
         this.enabled = enabled;
+        this.resetAdmin = resetAdmin;
     }
 
     @Override
@@ -60,7 +63,9 @@ public class BootstrapService implements ApplicationRunner {
         }
         log.warn("Default administrator bootstrap is ON. It is a development convenience and must not be relied on in production.");
         long count = users.count();
-        if (count == 0) {
+        if (resetAdmin && count > 0) {
+            resetAdminAccount();
+        } else if (count == 0) {
             create();
         } else if (count == 1) {
             // Still the untouched bootstrap account (never logged in and changed its password): renew the one-time password.
@@ -89,6 +94,25 @@ public class BootstrapService implements ApplicationRunner {
         oneTimePassword = choosePassword();
         users.save(new AppUser(username, null, encoder.encode(oneTimePassword), true));
         log.warn("No accounts found: created the default administrator '{}'.", username);
+    }
+
+    /**
+     * Recovery for a lost admin password (there is no other way yet). With {@code shellogue.bootstrap.reset-admin}
+     * set, the admin account is put back to the initial password, enabled, and forced to change it at next login;
+     * its email address is kept. Turn the setting off again afterwards: while it is on, every restart does this.
+     */
+    private void resetAdminAccount() {
+        oneTimePassword = choosePassword();
+        AppUser u = users.findByUsernameIgnoreCase(username).orElse(null);
+        if (u == null) {
+            users.save(new AppUser(username, null, encoder.encode(oneTimePassword), true));
+            log.warn("RESET: no '{}' account existed, so it was created.", username);
+            return;
+        }
+        u.restoreAdmin(encoder.encode(oneTimePassword));
+        users.save(u);
+        log.warn("RESET: the password of '{}' was reset to the initial password and must be changed at next login. "
+                + "Remove SHELLOGUE_RESET_ADMIN now, or every restart will reset it again.", username);
     }
 
     private void renew(AppUser u) {

@@ -21,3 +21,8 @@ This is a development convenience, not the Stage 1 design. The Stage 1 rule stil
   development database.
 - Not yet in place from Stage 1: passkeys, login rate limiting, audit log, credential recovery.
 - Do not expose a deployment with real access to it while this is on.
+
+- Lost admin password: start once with `SHELLOGUE_RESET_ADMIN=true`. The `admin` account goes back to the initial
+  password, is enabled, and must change it at next login (its email is kept). Remove the setting afterwards, because
+  while it is on every restart resets the account. This is the only recovery path until the Stage 1 credential
+  recovery exists.

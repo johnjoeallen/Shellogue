@@ -132,6 +132,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Key for encrypting stored SSH private keys (set a long random value) | `SHELLOGUE_SECRET` | unset (random per start, so keys are replaced on restart) |
 | Allow SSH to loopback addresses (development, tests) | `SHELLOGUE_ALLOW_LOOPBACK` | `false` |
 | Temporary default admin | `SHELLOGUE_DEFAULT_ADMIN` | `true` |
+| Reset a lost admin password for one start (then remove it) | `SHELLOGUE_RESET_ADMIN` | `false` |
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
 | Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
 | Version shown in the UI | `APP_VERSION` (the `VERSION` build arg) | build info, else `dev` |
