@@ -9,7 +9,7 @@ function firstWord(cmd) { return cmd.trim().split(/\s+/)[0] || ''; }
 
 function parseDf(raw, cmd) {
   const lines = raw.trim().split('\n');
-  if (lines.length < 2 || !/^Filesystem\s+Size\s+Used\s+Avail\s+Use%\s+Mounted on/.test(lines[0])) return null;
+  if (lines.length < 2 || !/^Filesystem\s+Size\s+Used\s+Avail(?:able)?\s+Use%\s+Mounted on/.test(lines[0])) return null;
   const rows = [];
   for (const line of lines.slice(1)) {
     const p = line.trim().split(/\s+/);

@@ -1,0 +1,28 @@
+package io.shellogue.ssh;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+interface HostRepository extends JpaRepository<Host, UUID> {
+    Optional<Host> findByNameIgnoreCase(String name);
+    boolean existsByNameIgnoreCase(String name);
+    List<Host> findAllByOrderByNameAsc();
+
+    @Query("select h from Host h where h.id in (select a.id.hostId from HostAccess a where a.id.userId = ?1) order by h.name")
+    List<Host> findAccessibleTo(UUID userId);
+}
+
+interface HostAccessRepository extends JpaRepository<HostAccess, HostAccess.Key> {
+    List<HostAccess> findAllById_HostId(UUID hostId);
+    boolean existsById_HostIdAndId_UserId(UUID hostId, UUID userId);
+}
+
+interface UserHostKeyRepository extends JpaRepository<UserHostKey, UserHostKey.Key> { }
+
+interface ConversationRepository extends JpaRepository<Conversation, UUID> {
+    List<Conversation> findAllByUserIdOrderByCreatedAtAsc(UUID userId);
+}

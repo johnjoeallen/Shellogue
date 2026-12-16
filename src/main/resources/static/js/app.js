@@ -1,5 +1,5 @@
 import { h, s, clear } from './dom.js';
-import { formatDuration, formatTime } from './format.js';
+import { formatDuration, formatTime, sanitizeOutput } from './format.js';
 import { parseOutput, toCsv } from './parse.js';
 import { HOSTS, execute, newShell, samplePoints } from './mock.js';
 import { COMMANDS, findCommand, matchCommands } from './commands.js';
@@ -19,10 +19,12 @@ const state = {
   timestamps: true,
   selected: null, // selected output block
   paletteIndex: 0,
+  me: null,
+  live: false, // true when the user has real hosts; otherwise the simulated demo is shown
 };
 
 function conversation(title, hostName) {
-  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [] };
+  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [], live: false, serverId: null, status: 'new' };
   state.conversations.push(c);
   return c;
 }
@@ -44,6 +46,7 @@ function note(conv, title, body, tone) {
 
 // ---------- shell execution ----------
 function runShell(conv, text) {
+  if (conv.live) return runLive(conv, text);
   addBlock(conv, { type: 'cmd', text });
   const host = hostOf(conv.host);
   if (!host || host.state !== 'connected') {
@@ -92,6 +95,7 @@ const handlers = {
     h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.state}` }))))),
   connect: (c, args) => {
     const host = hostOf(args[0] || '');
+    if (host && host.live) { openHost(host.name); return; }
     if (!host) return note(c, 'Unknown host', args[0] ? `"${args[0]}" is not in the host inventory. Use /hosts to list authorised hosts.` : 'Usage: /connect <host>', 'error');
     host.state = 'connected';
     let target = state.conversations.find((x) => x.host === host.name);
@@ -99,16 +103,21 @@ const handlers = {
     openConversation(target.id);
     note(target, `Connected to ${host.name}`, 'Simulated connection. In the real product the host key is verified against the pinned fingerprint first.');
   },
-  disconnect: (c) => { hostOf(c.host).state = 'disconnected'; note(c, `Disconnected from ${c.host}`, 'Shell state on the host may be lost. History here is kept.'); renderNav(); updateHeader(); },
+  disconnect: (c) => { if (c.live) return note(c, 'Not available yet', 'Live shells end when idle or when an administrator removes your access.'); hostOf(c.host).state = 'disconnected'; note(c, `Disconnected from ${c.host}`, 'Shell state on the host may be lost. History here is kept.'); renderNav(); updateHeader(); },
   sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
   visual: (c) => { c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); },
-  terminal: (c) => { c.terminal = !c.terminal; render(); },
+  terminal: (c) => (c.live ? note(c, 'Not available yet', 'Terminal mode is not implemented for live hosts yet.') : (c.terminal = !c.terminal, render())),
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
-  watch: (c, args) => startWatch(c, args),
+  watch: (c, args) => (c.live ? note(c, 'Not available yet', '/watch is not implemented for live hosts yet.') : startWatch(c, args)),
   stop: (c) => {
+    if (c.live) {
+      const running = [...c.blocks].reverse().find((b) => b.type === 'out' && b.running);
+      if (!running) return note(c, 'Nothing to stop', 'No command is running in this conversation.');
+      return interrupt(c);
+    }
     const w = [...c.watches].reverse().find((x) => x.running);
     if (!w) return note(c, 'Nothing to stop', 'There is no running watch in this conversation.');
     stopWatch(w);
@@ -248,7 +257,7 @@ function outputCard(b) {
   h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur),
   showTitle ? h('h3', { text: b.dataset.title }) : null,
   h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
-  b.running ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
+  b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
     ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && ((v === 'chart' && b.dataset?.adapter !== 'ps' && b.dataset?.kind !== 'tree') || (v === 'tree') || (v === 'table' && b.dataset?.adapter === 'ps'))) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
     h('button', { class: 'chip', text: 'Copy', onclick: (e) => { e.stopPropagation(); navigator.clipboard?.writeText(b.raw); } }),
     b.dataset?.kind === 'table' ? h('button', { class: 'chip', text: 'Export', onclick: (e) => { e.stopPropagation(); exportCsv(b); } }) : null,
@@ -376,6 +385,15 @@ function updateHeader() {
   if (state.view === 'dashboard') { title.textContent = 'Pinned dashboard'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
   if (state.view === 'keys') { title.textContent = 'SSH identities'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
   title.textContent = c.title;
+  const badge = document.getElementById('badge');
+  badge.textContent = c.live ? 'Live' : 'Demo · simulated data';
+  badge.classList.toggle('live', c.live);
+  if (c.live) {
+    sub.textContent = `${hostOf(c.host)?.account || ''}@${c.host}:${c.shell.cwd}`;
+    const label = { connected: 'SSH connected', connecting: 'Connecting…', new: 'Not connected yet', disconnected: 'Disconnected' }[c.status] || c.status;
+    status.replaceChildren(h('span', { class: 'dot ' + (c.status === 'connected' ? 'up' : 'down') }), label);
+    return;
+  }
   sub.textContent = `${USER}@${c.host}:${c.shell.cwd}`;
   const up = hostOf(c.host).state === 'connected';
   status.replaceChildren(h('span', { class: 'dot ' + (up ? 'up' : 'down') }), up ? 'SSH connected' : 'Disconnected');
@@ -395,15 +413,17 @@ function renderNav() {
     h('div', { class: 'nav-title', text: 'Hosts' }),
     ...state.hosts.map((x) => h('button', {
       class: 'nav-item host' + (state.view === 'conversation' && active().host === x.name ? ' current' : ''),
-      onclick: () => { const c = state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name); openConversation(c.id); },
-    }, h('span', { class: 'dot ' + (x.state === 'connected' ? 'up' : 'down') }), x.name)),
+      onclick: () => (x.live ? openHost(x.name) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name)).id)),
+    }, h('span', { class: 'dot ' + (x.live || x.state === 'connected' ? 'up' : 'down') }), x.name)),
+    ...(state.live ? [] : [h('div', { class: 'hint', text: 'Demo hosts. Ask an administrator for access to a real host.' })]),
     h('div', { class: 'nav-title', text: 'Conversations' }),
     ...state.conversations.map((c) => h('button', {
       class: 'nav-item conv' + (state.view === 'conversation' && state.activeId === c.id ? ' current' : ''), onclick: () => openConversation(c.id),
     }, c.title)),
     h('div', { class: 'nav-title', text: 'Workspace' }),
     h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
-    h('button', { class: 'nav-item conv' + (state.view === 'keys' ? ' current' : ''), onclick: () => { state.view = 'keys'; render(); }, text: 'Hosts and keys' }),
+    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' })] : []),
+    h('button', { class: 'nav-item conv' + (state.view === 'keys' ? ' current' : ''), onclick: () => { state.view = 'keys'; render(); }, text: 'Host configuration (demo)' }),
   );
 }
 
@@ -460,6 +480,166 @@ function renderComposer() {
   input.focus();
 }
 
+// ---------- live hosts: real shells over a WebSocket ----------
+let socket = null;
+let socketReady = null;
+const MAX_DISPLAY = 1024 * 1024; // the page keeps at most 1 MiB of a command's output (nothing is stored on the server yet)
+
+const csrfHeaders = () => (state.me ? { [state.me.csrf.header]: state.me.csrf.token, 'Content-Type': 'application/json' } : {});
+
+function connectSocket() {
+  if (socket && socket.readyState === WebSocket.OPEN) return Promise.resolve(socket);
+  if (socketReady) return socketReady;
+  socketReady = new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/shell`);
+    ws.onopen = () => { socket = ws; socketReady = null; resolve(ws); };
+    ws.onmessage = (e) => { try { onServerMessage(JSON.parse(e.data)); } catch { /* ignore malformed frames */ } };
+    ws.onerror = () => { socketReady = null; reject(new Error('connection failed')); };
+    ws.onclose = () => {
+      socket = null;
+      socketReady = null;
+      for (const c of state.conversations.filter((x) => x.live)) {
+        c.status = 'disconnected';
+        for (const b of c.blocks) if (b.type === 'out' && b.running) failBlock(b, 'The connection to Shellogue was lost.');
+      }
+      updateHeader();
+    };
+  });
+  return socketReady;
+}
+
+function sendMessage(msg) {
+  return connectSocket().then((ws) => ws.send(JSON.stringify(msg)));
+}
+
+const liveConv = (serverId) => state.conversations.find((c) => c.serverId === serverId);
+
+function attach(conv) {
+  conv.status = 'connecting';
+  updateHeader();
+  sendMessage({ t: 'attach', conv: conv.serverId }).catch(() => { conv.status = 'disconnected'; updateHeader(); note(conv, 'Not connected', 'Could not reach the Shellogue server.', 'error'); });
+}
+
+function runLive(conv, text) {
+  addBlock(conv, { type: 'cmd', text });
+  if ([...conv.blocks].some((b) => b.type === 'out' && b.running)) {
+    return note(conv, 'A command is already running', 'Wait for it to finish, or type /stop to interrupt it.', 'error');
+  }
+  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started: new Date(), running: true, dataset: null, view: 'raw', live: true, truncated: false });
+  sendMessage({ t: 'run', conv: conv.serverId, id: String(block.id), cmd: text }).catch(() => failBlock(block, 'Could not reach the Shellogue server.'));
+}
+
+function interrupt(conv) {
+  sendMessage({ t: 'interrupt', conv: conv.serverId }).catch(() => {});
+}
+
+let pendingRefresh = new Set();
+function scheduleRefresh(block) {
+  if (pendingRefresh.has(block)) return;
+  pendingRefresh.add(block);
+  requestAnimationFrame(() => { pendingRefresh.delete(block); refreshBlock(block); scrollToEnd(); });
+}
+
+function failBlock(block, message) {
+  block.running = false;
+  block.exit = -1;
+  block.durationMs = performance.now() - block.t0 || 0;
+  refreshBlock(block);
+  const conv = state.conversations.find((c) => c.blocks.includes(block));
+  if (conv) note(conv, 'Command did not complete', message, 'error');
+}
+
+function onServerMessage(m) {
+  const conv = liveConv(m.conv);
+  switch (m.t) {
+    case 'attached':
+      if (!conv) return;
+      conv.status = 'connected';
+      if (m.cwd) conv.shell.cwd = m.cwd;
+      if (m.fresh && conv.blocks.some((b) => b.type === 'out')) note(conv, 'New shell started', 'The previous shell is gone, so its working directory and environment were reset. Earlier output below is history only.');
+      updateHeader();
+      renderNav();
+      break;
+    case 'out': {
+      const block = conv?.blocks.find((b) => String(b.id) === m.id);
+      if (!block) return;
+      if (block.raw.length < MAX_DISPLAY) {
+        block.raw += sanitizeOutput(m.data);
+        if (block.raw.length >= MAX_DISPLAY) { block.raw = block.raw.slice(0, MAX_DISPLAY); block.truncated = true; }
+      } else block.truncated = true;
+      scheduleRefresh(block);
+      break;
+    }
+    case 'end': {
+      const block = conv?.blocks.find((b) => String(b.id) === m.id);
+      if (!block) return;
+      block.running = false;
+      block.exit = m.exit;
+      block.durationMs = m.ms;
+      if (m.cwd) conv.shell.cwd = m.cwd;
+      block.dataset = block.truncated ? null : parseOutput(block.cmd, block.raw);
+      block.view = conv.visual && block.dataset ? 'native' : 'raw';
+      refreshBlock(block);
+      if (block.truncated) note(conv, 'Output truncated in the page', 'Only the first 1 MiB is shown, and it is not stored anywhere else yet.');
+      if (m.note) note(conv, m.exit === 130 ? 'Interrupted' : 'Shell note', m.note, m.exit === 130 ? undefined : 'error');
+      updateHeader();
+      scrollToEnd();
+      break;
+    }
+    case 'error': {
+      if (conv) {
+        const running = conv.blocks.find((b) => String(b.id) === m.id && b.running);
+        if (running) { running.running = false; running.exit = -1; refreshBlock(running); }
+        if (['AUTH_FAILED', 'HOST_KEY_CHANGED', 'UNREACHABLE', 'REFUSED', 'NO_ACCESS'].includes(m.kind)) conv.status = 'disconnected';
+        updateHeader();
+        note(conv, m.kind === 'HOST_KEY_CHANGED' ? 'Host key changed: connection blocked' : 'Error', m.message, 'error');
+      }
+      break;
+    }
+    default:
+  }
+}
+
+/** Creates a conversation on a live host (server side), or throws. */
+async function createLive(name) {
+  const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name }) });
+  if (!r.ok) throw new Error(String(r.status));
+  return addLive(await r.json());
+}
+
+/** Opens the conversation for a live host, creating the first one if needed. */
+function openHost(name) {
+  const existing = state.conversations.find((c) => c.live && c.host === name);
+  if (existing) return openLive(existing);
+  createLive(name).then(openLive).catch(() => note(active(), 'Could not open a conversation', `You may not have access to ${name}.`, 'error'));
+}
+
+function addLive(j) {
+  const c = conversation(j.title, j.host);
+  c.live = true;
+  c.serverId = j.id;
+  c.shell.cwd = '';
+  return c;
+}
+
+function openLive(c) {
+  openConversation(c.id);
+  if (c.status === 'new' || c.status === 'disconnected') attach(c);
+}
+
+async function loadLive() {
+  const [hosts, convs] = await Promise.all([
+    fetch('/api/hosts', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
+    fetch('/api/conversations', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
+  ]);
+  if (!hosts.length) return false;
+  state.live = true;
+  state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, account: x.account, state: 'connected', live: true }));
+  state.conversations = [];
+  for (const c of convs) addLive(c);
+  return true;
+}
+
 // ---------- build version and refresh check ----------
 // The first answer is the build this page came from; a later, different one means a deploy happened.
 let pageVersion = null;
@@ -487,10 +667,14 @@ document.getElementById('updGo').addEventListener('click', () => {
 checkVersion();
 setInterval(() => { if (!document.hidden) checkVersion(); }, 30000);
 
-// ---------- who is signed in ----------
-fetch('/api/me', { cache: 'no-store', headers: { Accept: 'application/json' } })
+// One request only: two parallel ones can each create a CSRF token and the loser's token is then refused.
+const meReady = fetch('/api/me', { cache: 'no-store', headers: { Accept: 'application/json' } })
   .then((r) => (r.ok ? r.json() : null))
-  .then((me) => {
+  .then((me) => { state.me = me; return me; })
+  .catch(() => null);
+
+// ---------- who is signed in ----------
+meReady.then((me) => {
     if (!me) return;
     const who = document.getElementById('who');
     who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));
@@ -504,8 +688,27 @@ fetch('/api/me', { cache: 'no-store', headers: { Accept: 'application/json' } })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // ---------- boot ----------
-const first = conversation('General administration', 'iris');
-conversation('Backup checks', 'fury');
-conversation('Diagnostics', 'iris');
-state.activeId = first.id;
-render();
+function startDemo() {
+  state.live = false;
+  state.hosts = HOSTS.map((x) => ({ ...x }));
+  state.conversations = [];
+  const first = conversation('General administration', 'iris');
+  conversation('Backup checks', 'fury');
+  conversation('Diagnostics', 'iris');
+  state.activeId = first.id;
+  render();
+}
+
+(async () => {
+  await meReady;
+  let live = false;
+  try { live = await loadLive(); } catch { /* fall back to the demo */ }
+  if (!live) return startDemo();
+  let first = state.conversations[0];
+  if (!first) {
+    try { first = await createLive(state.hosts[0].name); } catch { return startDemo(); }
+  }
+  state.activeId = first.id;
+  render();
+  openLive(first);
+})();

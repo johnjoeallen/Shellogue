@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · hosts</title>
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1>Hosts</h1>
+    <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/users}">Users</a></p>
+    <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
+    <table>
+      <thead><tr><th>Name</th><th>Address</th><th>Account</th><th>Pinned key</th></tr></thead>
+      <tbody>
+        <tr th:each="h : ${hosts}">
+          <td><a th:href="@{/admin/hosts/{id}(id=${h.id()})}" th:text="${h.name()}">host</a></td>
+          <td th:text="${h.hostname() + ':' + h.port()}">host:22</td>
+          <td th:text="${h.account()}">account</td>
+          <td><code th:text="${h.hostKeyFingerprint()}">SHA256:</code></td>
+        </tr>
+        <tr th:if="${hosts.isEmpty()}"><td colspan="4" class="muted">No hosts yet.</td></tr>
+      </tbody>
+    </table>
+    <h2>Add a host</h2>
+    <p class="muted">Shellogue fetches the key the host presents. Check its fingerprint against a trusted source before pinning it.</p>
+    <form method="post" th:action="@{/admin/hosts/scan}">
+      <label for="name">Name</label>
+      <input id="name" name="name" type="text" autocomplete="off" required>
+      <label for="hostname">Host name or address</label>
+      <input id="hostname" name="hostname" type="text" autocomplete="off" required>
+      <label for="port">Port</label>
+      <input id="port" name="port" type="text" value="22" autocomplete="off" required>
+      <label for="account">Account on the host</label>
+      <input id="account" name="account" type="text" autocomplete="off" required>
+      <button type="submit">Fetch host key</button>
+    </form>
+  </main>
+</body>
+</html>

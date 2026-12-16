@@ -23,3 +23,16 @@ export function formatDuration(ms) {
 export function formatTime(date) {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
+
+/**
+ * Remote output is untrusted: remove terminal escape sequences and control characters before it is shown
+ * or parsed. (It is only ever inserted as text, never as HTML.)
+ */
+export function sanitizeOutput(text) {
+  return text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '')      // OSC (titles, hyperlinks)
+    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')                 // CSI (colours, cursor movement)
+    .replace(/\x1b[@-Z\\-_]/g, '')                             // other two-byte escapes
+    .replace(/\r\n/g, '\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');                // remaining control characters, keeping \n and \t
+}

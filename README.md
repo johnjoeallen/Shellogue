@@ -95,11 +95,12 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 
 - **Accounts and sign-in.** Form login backed by PostgreSQL, with bcrypt, CSRF protection, a Content Security Policy and httpOnly, SameSite session cookies. A signed-out visitor sees only the login page.
 - **Temporary default administrator.** With no accounts, an `admin` account is created with the initial password `admin` (or the contents of the file named by `SHELLOGUE_ADMIN_PASSWORD_FILE`). The first login must set an email address and a new password, so `admin` cannot be kept. Anyone who can reach the sign-in page first can claim the account, so do not expose a deployment until you have changed it. A banner asks for a second administrator, and `/admin/users` can create one. This is a development convenience only: the intended rule is that the first admin is created only through a local CLI or a single-use token ([ADR 0004](docs/adr/0004-temporary-default-admin.md)). Turn it off with `SHELLOGUE_DEFAULT_ADMIN=false`.
+- **Hosts and real shells.** Administrators register a host (name, address, account), check the fingerprint of the key it presents and pin it, and grant users access (`/admin/hosts`). A user with access sees the host and gets one persistent shell per conversation over SSH, streamed to the page over an authenticated WebSocket. The working directory, environment, aliases and functions persist between commands. Command boundaries use a random per-command nonce, a changed host key blocks the connection, and removing access ends live shells at once. Connections go through an egress policy that refuses loopback, link-local and cloud metadata addresses. Each user gets their own server-generated key per host; the administrator installs its public key on the target. This is temporary ([ADR 0005](docs/adr/0005-temporary-ssh-credentials.md)).
 - **UI prototype.** The conversational interface described above, running on simulated hosts and a simulated shell: the `/` palette, persistent shell state, streaming output, visualisation for `df`, `free`, `lsblk -J` and `ps`, retrospective Raw/Table/Chart/Tree views, CSV export, `/watch`, pinned dashboards, a host configuration form and a simulated AI approval card. A "Demo · simulated data" badge is always shown.
 - **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
 - **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
 
-Not built yet: real SSH sessions, host inventory and pinned keys, the signer and approval flow, passkeys, audit log, login rate limiting, command history persistence, SFTP, multi-host operations and the AI layer.
+Not built yet: the separate signer and approval flow, passkeys, audit log, login rate limiting, storing command output (only the conversation list is kept), terminal mode, `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
 
 ## Running locally
 
@@ -117,7 +118,9 @@ mvn test                                         # unit and integration tests
 cd harness && docker compose up -d --build       # SSH test target on 127.0.0.1:2222
 ```
 
-The integration tests start their own PostgreSQL through Testcontainers and are skipped where Docker is unavailable.
+To try a real shell against the harness, start the app with `SHELLOGUE_ALLOW_LOOPBACK=true SHELLOGUE_SECRET=dev`, add the host `127.0.0.1` port `2222` account `tester` under **Manage hosts**, grant yourself access, then run the public key shown on the host page through `docker exec harness-target-1 sh -c 'cat > /home/tester/.ssh/authorized_keys'` (create `~/.ssh` first, owned by `tester`).
+
+The integration tests start their own PostgreSQL and the SSH harness through Testcontainers and are skipped where Docker is unavailable.
 
 ## Configuration
 
@@ -126,6 +129,8 @@ The integration tests start their own PostgreSQL through Testcontainers and are 
 | HTTP port | `PORT` | `8080` |
 | Database | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | `jdbc:postgresql://localhost:5432/app`, `app`, `app` |
 | Secure session cookie | `SESSION_COOKIE_SECURE` | `true` |
+| Key for encrypting stored SSH private keys (set a long random value) | `SHELLOGUE_SECRET` | unset (random per start, so keys are replaced on restart) |
+| Allow SSH to loopback addresses (development, tests) | `SHELLOGUE_ALLOW_LOOPBACK` | `false` |
 | Temporary default admin | `SHELLOGUE_DEFAULT_ADMIN` | `true` |
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
 | Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
@@ -140,6 +145,7 @@ The repository is deployed by Ignition. `compose.yaml` defines the web app and i
 ```
 src/main/java/io/shellogue/        Spring Boot application, version endpoint
 src/main/java/io/shellogue/auth/   accounts, sign-in, first-login flow, user administration
+src/main/java/io/shellogue/ssh/    hosts, pinned keys, egress policy, SSH shells, WebSocket
 src/main/resources/static/         the UI (no build step)
 src/main/resources/templates/      sign-in, account and user pages
 src/main/resources/db/migration/   Flyway migrations

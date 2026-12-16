@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · host</title>
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1 th:text="${host.name()}">host</h1>
+    <p><a th:href="@{/admin/hosts}">All hosts</a></p>
+    <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
+    <p><span th:text="${host.hostname() + ':' + host.port()}">host:22</span> · account <code th:text="${host.account()}">account</code></p>
+    <p>Pinned host key: <code th:text="${host.hostKeyFingerprint()}">SHA256:</code></p>
+    <form method="post" th:action="@{/admin/hosts/{id}/check(id=${host.id()})}"><button type="submit">Check the host key now</button></form>
+
+    <h2>Who may use this host</h2>
+    <p class="muted">Each user gets their own key for this host. Install the key below in <code>~/.ssh/authorized_keys</code> for the account, or the user's connection will be refused.</p>
+    <div th:each="g : ${granted}">
+      <p><strong th:text="${g.user().username()}">user</strong></p>
+      <p><code th:text="${g.authorizedKey()}">ssh-ed25519 AAAA…</code></p>
+      <form method="post" th:action="@{/admin/hosts/{id}/revoke(id=${host.id()})}">
+        <input type="hidden" name="userId" th:value="${g.user().id()}">
+        <button type="submit" style="background:var(--panel-2)">Remove access and end their shells</button>
+      </form>
+    </div>
+    <p class="muted" th:if="${granted.isEmpty()}">Nobody yet.</p>
+    <form method="post" th:action="@{/admin/hosts/{id}/grant(id=${host.id()})}" th:if="${!candidates.isEmpty()}">
+      <label for="userId">Grant access to</label>
+      <select id="userId" name="userId" style="width:100%;padding:9px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--line)">
+        <option th:each="u : ${candidates}" th:value="${u.id()}" th:text="${u.username()}">user</option>
+      </select>
+      <button type="submit">Grant access</button>
+    </form>
+
+    <h2>Remove this host</h2>
+    <form method="post" th:action="@{/admin/hosts/{id}/delete(id=${host.id()})}">
+      <button type="submit" style="background:#8a3b37">Delete host and end all its shells</button>
+    </form>
+  </main>
+</body>
+</html>

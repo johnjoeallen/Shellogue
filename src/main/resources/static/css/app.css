@@ -20,7 +20,7 @@ body { display: flex; flex-direction: column; }
 .sidebar { background: var(--side); padding: 18px 12px; overflow-y: auto; display: flex; flex-direction: column; }
 .brand { font-size: 20px; font-weight: 700; padding: 0 8px 14px; }
 .nav-title { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 14px 8px 6px; }
-.nav-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; }
+.nav-item { text-decoration: none; color: inherit; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; }
 .nav-item:hover { background: rgba(255,255,255,.05); }
 .nav-item.current { background: var(--panel-2); }
 .nav-item.conv { font-size: 13px; color: #cbd6e6; }
@@ -139,3 +139,7 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 .who + .ver { margin-top: 0; padding-top: 6px; }
 .who button { align-self: flex-start; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; color: var(--muted); font-size: 12px; }
 .who a { color: #9ec2ff; font-size: 12px; }
+
+.demo-badge.live { color: var(--teal); border-color: #2f6b60; }
+.chip.danger { border-color: #6b3a39; color: #f3b1ab; }
+.hint { color: var(--muted); font-size: 12px; padding: 4px 8px; }
