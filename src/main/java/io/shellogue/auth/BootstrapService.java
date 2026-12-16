@@ -14,11 +14,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 /**
- * First-run bootstrap. With no accounts, creates the default {@code admin} account with a one-time
- * password: read from {@code shellogue.bootstrap.admin-password-file} if that is set, otherwise random and
- * written to the log. There is no fixed default password. The account has no email address and must set
- * one, and a new password, at its first login. Until then the one-time password is re-announced every
- * 30 seconds and renewed on each restart.
+ * First-run bootstrap. With no accounts, creates the default {@code admin} account with an initial
+ * password: read from {@code shellogue.bootstrap.admin-password-file} if that is set, otherwise
+ * {@code shellogue.bootstrap.admin-initial-password}, which is {@code admin} unless overridden. The account
+ * has no email address and must set one, and a new password that meets the password policy, at its first
+ * login, so the initial password can never be kept. Until then it is re-announced every 30 seconds and
+ * reset on each restart. A well-known initial password makes an exposed deployment open to the first
+ * visitor, so this is for development only.
  *
  * <p>TEMPORARY, for development. The plan's rule is that the first admin is created only through a local
  * CLI or a single-use token (docs/adr/0004). Set {@code shellogue.bootstrap.default-admin=false} to turn
@@ -33,17 +35,20 @@ public class BootstrapService implements ApplicationRunner {
     private final PasswordEncoder encoder;
     private final String username;
     private final String passwordFile;
+    private final String initialPassword;
     private final boolean enabled;
     private volatile String oneTimePassword;
 
     public BootstrapService(AppUserRepository users, PasswordEncoder encoder,
                             @Value("${shellogue.bootstrap.admin-username:admin}") String username,
                             @Value("${shellogue.bootstrap.admin-password-file:}") String passwordFile,
+                            @Value("${shellogue.bootstrap.admin-initial-password:admin}") String initialPassword,
                             @Value("${shellogue.bootstrap.default-admin:true}") boolean enabled) {
         this.users = users;
         this.encoder = encoder;
         this.username = username;
         this.passwordFile = passwordFile;
+        this.initialPassword = initialPassword;
         this.enabled = enabled;
     }
 
@@ -76,7 +81,8 @@ public class BootstrapService implements ApplicationRunner {
                 throw new IllegalStateException("cannot read admin-password-file " + passwordFile, e);
             }
         }
-        return AccountService.randomPassword();
+        if (initialPassword == null || initialPassword.isBlank()) throw new IllegalStateException("shellogue.bootstrap.admin-initial-password must not be blank");
+        return initialPassword; // deliberately exempt from the password policy: it must be replaced at first login
     }
 
     private void create() {
@@ -104,7 +110,7 @@ public class BootstrapService implements ApplicationRunner {
         if (passwordFile != null && !passwordFile.isBlank()) {
             log.warn("SHELLOGUE SETUP: sign in as '{}' with the password from {}, then set your email address and a new password.", username, passwordFile);
         } else {
-            log.warn("SHELLOGUE SETUP: sign in as '{}' with the one-time password {}, then set your email address and a new password.", username, p);
+            log.warn("SHELLOGUE SETUP: sign in as '{}' with the initial password '{}', then set your email address and a new password. Do not expose this deployment until you have.", username, p);
         }
     }
 

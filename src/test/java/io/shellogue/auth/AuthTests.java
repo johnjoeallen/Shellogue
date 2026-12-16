@@ -73,13 +73,13 @@ class AuthTests {
 
     @Test
     @Order(2)
-    void emptyDatabaseGetsADefaultAdminWithNoEmailAndNoFixedPassword() throws Exception {
+    void emptyDatabaseGetsADefaultAdminWithNoEmailAndTheInitialPassword() throws Exception {
         var admin = users.findByUsernameIgnoreCase("admin").orElseThrow();
         assertThat(admin.admin()).isTrue();
         assertThat(admin.email()).isNull();
         assertThat(admin.mustChangePassword()).isTrue();
-        assertThat(bootstrap.oneTimePassword()).hasSizeGreaterThanOrEqualTo(20).isNotEqualTo("admin");
-        mvc.perform(post("/login").with(csrf()).param("username", "admin").param("password", "admin")).andExpect(redirectedUrl("/login?error"));
+        assertThat(bootstrap.oneTimePassword()).isEqualTo("admin");
+        mvc.perform(post("/login").with(csrf()).param("username", "admin").param("password", "admin")).andExpect(redirectedUrl("/"));
     }
 
     @Test
@@ -109,7 +109,8 @@ class AuthTests {
         change(s, "not-an-email", oneTime, strong, strong).andExpect(content().string(org.hamcrest.Matchers.containsString("valid email")));
         change(s, "admin@example.com", "wrong", strong, strong).andExpect(content().string(org.hamcrest.Matchers.containsString("current password is not correct")));
         change(s, "admin@example.com", oneTime, strong, strong + "x").andExpect(content().string(org.hamcrest.Matchers.containsString("do not match")));
-        change(s, "admin@example.com", oneTime, oneTime, oneTime).andExpect(content().string(org.hamcrest.Matchers.containsString("different")));
+        change(s, "admin@example.com", oneTime, oneTime, oneTime).andExpect(content().string(org.hamcrest.Matchers.containsString("at least 12")));
+        change(s, "admin@example.com", oneTime, "admin", "admin").andExpect(content().string(org.hamcrest.Matchers.containsString("at least 12")));
         assertThat(users.findByUsernameIgnoreCase("admin").orElseThrow().mustChangePassword()).isTrue();
 
         change(s, "Admin@Example.com", oneTime, strong, strong).andExpect(status().is3xxRedirection());

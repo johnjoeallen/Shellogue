@@ -1,3 +1,152 @@
-# shellogue
+# Shellogue
 
 Beyond the command line. Command. Converse. Visualise.
+
+A self-hosted, browser-based SSH workspace that presents shell sessions as conversations rather than continuous terminal screens. You run ordinary shell commands, inspect each result as an independent output block, manage several servers, optionally visualise the data, and call an AI assistant only when you ask.
+
+**A shell first. A visualisation workspace when required. An AI assistant on demand.**
+
+Shellogue is fully functional without an AI provider, an API key or any external AI service. Remote hosts need only standard SSH access; no agent is installed on them.
+
+> **Status: early development.** What exists today is the account system and a UI prototype that runs on simulated data. There is no SSH connection, host inventory, signer or AI yet. See [What works today](#what-works-today).
+
+## How it works
+
+The interface resembles a messaging app. Your commands appear on the right and the responses on the left. Each response records its host, timestamp, duration, exit status and the original output, and output streams in as it arrives.
+
+| You type | It goes to | Example |
+| --- | --- | --- |
+| An ordinary command | The remote shell | `df -h` |
+| `/` | The application command palette | `/visual` |
+| `?` | The optional AI assistant | `? why is /var full` |
+
+- Ordinary commands never touch AI. Registered slash commands are handled locally.
+- Unknown slash input, such as `/usr/bin/java -version`, goes to the shell.
+- A leading `\` forces literal shell execution, for example `\/visual` or `\? `.
+- Typing `/` opens a searchable palette with help and argument hints. `?` calls the AI only when submitted as a request.
+
+### Persistent sessions
+
+Each conversation owns one persistent remote shell, so the working directory, environment, functions and shell options carry from one command to the next:
+
+```
+> cd /var/log
+> pwd
+  /var/log
+> export APP_ENV=production
+> echo "$APP_ENV"
+  production
+```
+
+You can switch conversations without closing the remote sessions. A lost connection or restart may end the shell state; the history stays, and the interface says plainly when the live shell is no longer attached.
+
+### Visualisation
+
+Visualisation is off by default, independent of AI, and toggled per conversation with `/visual`. It changes how later output is shown, not what runs or how earlier blocks look.
+
+- Deterministic format detection and per-command adapters turn output into typed datasets.
+- Renderers are native components (capacity bars, a memory donut, device trees, sortable tables, bar charts and live line plots), never generated JavaScript or HTML.
+- Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
+- Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart and Tree buttons or `/chart`, `/table` and `/tree`.
+
+| Command | Renderer |
+| --- | --- |
+| `df -h` | Capacity bars and table |
+| `free -m` | Memory breakdown |
+| `lsblk -J` | Device tree |
+| `ps` | Sortable table and bar chart |
+| `du`, `ip -j addr`, `ss`, `vmstat`, `journalctl -o json`, `docker stats`, JSON/CSV/TSV, `git diff` | Planned |
+
+### Slash commands
+
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/terminal` `/chart` `/table` `/tree` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+
+### Terminal mode
+
+`/terminal` switches to a conventional terminal view for full-screen programs such as `vim`, `top` and `htop`, on the same SSH session. If a running command prevents a safe switch, it says so rather than starting a replacement shell.
+
+### Monitoring and dashboards
+
+`/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
+
+### Optional AI
+
+`?` asks the assistant to explain output or investigate and carry out a task, using the same execution and visualisation services a user has. It does not claim success until execution and verification succeed.
+
+- Modifications, deletion, package installs, service restarts and privileged operations need your approval, bound to the exact host, identity, operation and arguments. The approval screen shows the real command.
+- Remote output is treated as untrusted data, never as instructions.
+- Command output is never sent to a provider automatically. You choose and can redact what leaves the application.
+- Providers are configurable: OpenAI-compatible endpoints, local models or enterprise gateways.
+
+## Security model
+
+Shellogue is remote code execution as a service, so access control comes first.
+
+- **Separate identities.** Signing in to the web app and authenticating to a host are different things. Shellogue holds a per-user, per-host key generated server-side; you do not upload keys. Hosts need no password authentication.
+- **Admin-registered hosts.** Users choose from a catalogue and cannot type arbitrary hostnames. Each host has an allowlist of accounts, and `root` is denied by default. Host keys are pinned by an admin.
+- **Approval before access.** A user requests access to a host and account; a different person approves the exact request.
+- **A separate signer.** Key operations happen in a separate process that signs only for a grant carrying a verifiable approval, so a compromised web app cannot mint access. A compromised gateway can still use credentials that are already unlocked, which is a material risk.
+- **Block, revoke and delete are different operations.** Block is immediate and reversible, revoke removes remote access, and delete is allowed only after revocation is confirmed.
+- **Defence in depth in the web app.** TLS, secure cookies, CSRF protection, a strict Content Security Policy, session revocation, WebSocket origin checks, rate limiting and an append-only audit log. Output is only ever inserted into the page as text, and passwords typed at no-echo prompts are never recorded.
+
+The threat model is in [docs/threat-model.md](docs/threat-model.md) and the decisions behind this design are in [docs/adr](docs/adr).
+
+## What works today
+
+- **Accounts and sign-in.** Form login backed by PostgreSQL, with bcrypt, CSRF protection, a Content Security Policy and httpOnly, SameSite session cookies. A signed-out visitor sees only the login page.
+- **Temporary default administrator.** With no accounts, an `admin` account is created with the initial password `admin` (or the contents of the file named by `SHELLOGUE_ADMIN_PASSWORD_FILE`). The first login must set an email address and a new password, so `admin` cannot be kept. Anyone who can reach the sign-in page first can claim the account, so do not expose a deployment until you have changed it. A banner asks for a second administrator, and `/admin/users` can create one. This is a development convenience only: the intended rule is that the first admin is created only through a local CLI or a single-use token ([ADR 0004](docs/adr/0004-temporary-default-admin.md)). Turn it off with `SHELLOGUE_DEFAULT_ADMIN=false`.
+- **UI prototype.** The conversational interface described above, running on simulated hosts and a simulated shell: the `/` palette, persistent shell state, streaming output, visualisation for `df`, `free`, `lsblk -J` and `ps`, retrospective Raw/Table/Chart/Tree views, CSV export, `/watch`, pinned dashboards, a host configuration form and a simulated AI approval card. A "Demo · simulated data" badge is always shown.
+- **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
+- **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
+
+Not built yet: real SSH sessions, host inventory and pinned keys, the signer and approval flow, passkeys, audit log, login rate limiting, command history persistence, SFTP, multi-host operations and the AI layer.
+
+## Running locally
+
+You need Java 25, Maven and Docker. There is no Node.js and no front-end build step; the UI is plain HTML, CSS and ES modules in `src/main/resources/static/`.
+
+```sh
+docker compose up -d db        # PostgreSQL on localhost:5432
+SESSION_COOKIE_SECURE=false mvn spring-boot:run
+```
+
+Open <http://localhost:8080>. Sign in as `admin` with the password `admin`, then set your email and a new password. Or run everything, including the app image, with `docker compose up --build`.
+
+```sh
+mvn test                                         # unit and integration tests
+cd harness && docker compose up -d --build       # SSH test target on 127.0.0.1:2222
+```
+
+The integration tests start their own PostgreSQL through Testcontainers and are skipped where Docker is unavailable.
+
+## Configuration
+
+| Setting | Environment variable | Default |
+| --- | --- | --- |
+| HTTP port | `PORT` | `8080` |
+| Database | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | `jdbc:postgresql://localhost:5432/app`, `app`, `app` |
+| Secure session cookie | `SESSION_COOKIE_SECURE` | `true` |
+| Temporary default admin | `SHELLOGUE_DEFAULT_ADMIN` | `true` |
+| Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
+| Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
+| Version shown in the UI | `APP_VERSION` (the `VERSION` build arg) | build info, else `dev` |
+
+## Deployment
+
+The repository is deployed by Ignition. `compose.yaml` defines the web app and its private PostgreSQL, and the workflows in `.forgejo/workflows/` build and deploy releases (tags), `main` and labelled pull requests. `ci.yml` runs the tests and a secret scan inside Docker.
+
+## Repository layout
+
+```
+src/main/java/io/shellogue/        Spring Boot application, version endpoint
+src/main/java/io/shellogue/auth/   accounts, sign-in, first-login flow, user administration
+src/main/resources/static/         the UI (no build step)
+src/main/resources/templates/      sign-in, account and user pages
+src/main/resources/db/migration/   Flyway migrations
+harness/                           SSH test target
+docs/                              threat model and architecture decision records
+```
+
+## Stack
+
+Spring Boot 4.2 on Java 25, PostgreSQL with Flyway, Spring Security. Apache MINA SSHD is the candidate SSH library and xterm.js is planned for terminal mode (vendored, not installed through npm).
