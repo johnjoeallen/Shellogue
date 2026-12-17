@@ -1,6 +1,7 @@
 package io.shellogue.ssh;
 
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,12 +15,22 @@ class WebSocketConfig implements WebSocketConfigurer {
 
     private final ShellSocketHandler handler;
 
-    WebSocketConfig(ShellSocketHandler handler) { this.handler = handler; }
+    private final String[] allowedOrigins;
+
+    WebSocketConfig(ShellSocketHandler handler, @Value("${shellogue.allowed-origins:}") String[] allowedOrigins) {
+        this.handler = handler;
+        this.allowedOrigins = allowedOrigins;
+    }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        // No setAllowedOrigins: the default is same-origin only, which is what we want.
-        registry.addHandler(handler, "/ws/shell");
+        var reg = registry.addHandler(handler, "/ws/shell");
+        // Empty: same-origin only, which blocks cross-site WebSocket hijacking. Behind the Ignition proxy the public
+        // host is not forwarded, so the same-origin check rejects every browser handshake unless the origins are
+        // listed (the fix fibelisk and tetrolisk use). Only list origins you control.
+        String[] patterns = java.util.Arrays.stream(allowedOrigins == null ? new String[0] : allowedOrigins)
+                .map(String::strip).filter(s -> !s.isEmpty()).toArray(String[]::new);
+        if (patterns.length > 0) reg.setAllowedOriginPatterns(patterns);
     }
 
     /** Tomcat's default text message limit is 8 KiB; commands may be up to 64 KiB. */

@@ -444,7 +444,7 @@ function renderNav() {
     }, c.title)),
     h('div', { class: 'nav-title', text: 'Workspace' }),
     h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
-    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' })] : []),
+    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/users', text: 'Manage users' })] : []),
     h('button', { class: 'nav-item conv' + (state.view === 'keys' ? ' current' : ''), onclick: () => { state.view = 'keys'; render(); }, text: 'Host configuration (demo)' }),
   );
 }

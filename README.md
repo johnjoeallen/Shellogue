@@ -167,6 +167,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Secure session cookie | `SESSION_COOKIE_SECURE` | `true` |
 | Key for encrypting stored SSH private keys (set a long random value) | `SHELLOGUE_SECRET` | unset (random per start, so keys are replaced on restart) |
 | Allow SSH to loopback addresses (development, tests) | `SHELLOGUE_ALLOW_LOOPBACK` | `false` |
+| Extra WebSocket origins allowed to open the shell socket (comma-separated patterns; needed behind the Ignition proxy) | `SHELLOGUE_ALLOWED_ORIGINS` | same-origin only (`.env` lists the Ignition zone hosts) |
 | Temporary default admin | `SHELLOGUE_DEFAULT_ADMIN` | `true` |
 | Reset a lost admin password for one start (then remove it) | `SHELLOGUE_RESET_ADMIN` | `false` |
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
