@@ -16,7 +16,7 @@ public class SecurityConfig {
     SecurityFilterChain filterChain(HttpSecurity http, AppUserRepository users, LoginEvents events, LoginThrottle throttle) throws Exception {
         http
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health/**", "/error", "/login", "/forgot", "/login/link", "/password/reset", "/demo", "/demo/activate", "/api/version", "/css/pages.css", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/logo.svg", "/site.webmanifest").permitAll()
+                        .requestMatchers("/actuator/health/**", "/error", "/login", "/forgot", "/login/link", "/password/reset", "/demo", "/demo/activate", "/demo/resend", "/api/version", "/css/pages.css", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/logo.svg", "/site.webmanifest").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .formLogin(form -> form

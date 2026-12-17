@@ -52,9 +52,26 @@ class DemoSignupController {
     @GetMapping("/demo/activate")
     String activatePage(@RequestParam(defaultValue = "") String token, Model m) {
         m.addAttribute("token", token);
-        m.addAttribute("valid", signup.peek(token).isPresent());
-        m.addAttribute("hours", signup.accountHours());
+        describe(token, m);
         return "demo-activate";
+    }
+
+    /** What to tell the visitor about this link: start, go back, send another (it ran out), or ask for a new one (unknown). */
+    private void describe(String token, Model m) {
+        var l = signup.lookup(token);
+        m.addAttribute("token", token);
+        m.addAttribute("state", l.state().name());
+        m.addAttribute("valid", l.valid());
+        m.addAttribute("returning", l.state() == DemoSignupService.State.RETURNING);
+        m.addAttribute("maskedEmail", l.maskedEmail());
+        m.addAttribute("hours", signup.accountHours());
+    }
+
+    /** One press sends a fresh link to the address the expired one went to. The answer is always the same page. */
+    @PostMapping("/demo/resend")
+    String resend(@RequestParam(defaultValue = "") String token, HttpServletRequest req) {
+        signup.resend(token, links.baseUrl(req), ClientIp.of(req));
+        return "redirect:/demo?sent";
     }
 
     @PostMapping("/demo/activate")
@@ -62,10 +79,9 @@ class DemoSignupController {
         String ip = ClientIp.of(req);
         var created = signup.activate(token, ip);
         if (created.isEmpty()) {
-            audit.recordQuietly("anonymous", "demo.activate.invalid", "", "unknown, used or expired link", ip);
-            m.addAttribute("token", token);
-            m.addAttribute("valid", false);
-            m.addAttribute("hours", signup.accountHours());
+            audit.recordQuietly("anonymous", "demo.activate.invalid", "", "unknown or expired link, or the demo has ended", ip);
+            describe(token, m);
+            m.addAttribute("refused", m.getAttribute("valid")); // a good link whose demo could not start (demos are full)
             return "demo-activate";
         }
         UserDetails ud = details.loadUserByUsername(created.get().username());

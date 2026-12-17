@@ -66,9 +66,15 @@ hosts are created and granted only by the demo service, never through the add-ho
 Set `SHELLOGUE_DEMO_SIGNUP=true` (it needs the sandboxes above and working SMTP). The sign-in page then links to `/demo`:
 
 1. A visitor enters an email address. The answer is always "a link is on its way", whatever the address.
-2. The emailed link, valid for 15 minutes and usable once, opens a page with a button. Pressing it creates a demo account
-   with a random name (`demo-1a2b3c4d`) and signs the visitor in. There is no password; they get back in through the
-   "email me a sign-in link" option while the demo lasts.
+2. The emailed link opens a page with a button. The first press creates a demo account with a random name
+   (`demo-1a2b3c4d`) and signs the visitor in; the demo lasts 24 hours from then. The link stays valid for the whole demo:
+   pressing it again later signs in to the same account (it never makes a second one and never extends the 24 hours), and
+   it stops working when the demo ends. A link that is never used is good for 24 hours from the request. There is no
+   password; "email me a sign-in link" also works while the demo lasts. Treat the link like a password for the demo: anyone
+   who has it can open that demo until it ends. An expired link (or one whose demo has ended) offers "Send me a new link", which
+   emails a fresh one to the address the old one went to, shown masked (`j***@example.com`), with no typing and the same
+   rate limits as asking from scratch. A link we no longer have (records are kept for a day after expiry) or never had just
+   asks for an email address; it never points at the sign-in or password-reset pages.
 3. The account ends 24 hours after activation. It stops working at that moment, and within a minute the sweeper closes its
    shells, destroys its sandboxes and deletes the account. The address can then ask for a new demo.
 

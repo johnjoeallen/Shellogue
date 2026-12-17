@@ -51,7 +51,7 @@ it is weak. A web app compromise would mean control of the daemon.
 ## Self-service demo accounts
 
 Anyone may ask for a demo with an email address (`shellogue.demo.signup`, off by default). The account is created only when
-the emailed single-use link is used, ends 24 hours later (unusable at that instant, then swept: shells closed, sandboxes
+the emailed link is first used (it then works again for the life of the demo, signing in to the same account), ends 24 hours later (unusable at that instant, then swept: shells closed, sandboxes
 destroyed, account deleted) and cannot be an administrator. Abuse is limited by identical answers whatever the address,
 per-address, per-IP and daily limits, and by never touching an address that belongs to a real
 account. The sandbox cap (20) and idle reaper bound what a demo user can consume. There is no cap on accounts: when every machine is in use, demo users wait in a first-come-first-served queue (kept in memory, so single instance) and are connected automatically.

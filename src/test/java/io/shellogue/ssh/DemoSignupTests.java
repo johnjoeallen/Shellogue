@@ -167,10 +167,43 @@ class DemoSignupTests {
         assertThat(u.expiresAt()).isBetween(Instant.now().plus(Duration.ofHours(24)).minusSeconds(60), Instant.now().plus(Duration.ofHours(24)).plusSeconds(60));
         assertThat(result.getRequest().getSession(false)).as("signed in").isNotNull();
 
-        // The link works once.
-        mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("not valid")));
+        // The same link keeps working: it signs in to the same demo, makes no second account and does not extend it.
+        mvc.perform(get("/demo/activate").param("token", token)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Back to my demo")));
+        var again = mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(redirectedUrl("/")).andReturn();
+        assertThat(again.getRequest().getSession(false)).as("signed in again").isNotNull();
         assertThat(users.findAll().stream().filter(x -> email.equalsIgnoreCase(x.email())).count()).isEqualTo(1);
+        assertThat(users.findByEmailIgnoreCase(email).orElseThrow().expiresAt()).isEqualTo(u.expiresAt());
+
+        // And it ends with the demo.
+        jdbc.update("update app_user set expires_at = now() - interval '1 minute' where id = ?", u.id());
+        mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("has expired")));
+    }
+
+    @Test
+    void anUnusedLinkIsGoodForADayAndAFullHouseDoesNotSpendIt() throws Exception {
+        ask(email);
+        Sent mail = mailTo(email, 1);
+        assertThat(mail.body()).contains("keeps working");
+        String token = tokenIn(mail, "/demo/activate");
+        Instant expires = jdbc.queryForObject("select expires_at from demo_request where lower(email) = lower(?)", java.sql.Timestamp.class, email).toInstant();
+        assertThat(expires).isBetween(Instant.now().plus(Duration.ofHours(24)).minusSeconds(60), Instant.now().plus(Duration.ofHours(24)).plusSeconds(60));
+
+        activate("someone-else-" + UUID.randomUUID().toString().substring(0, 8) + "@example.com"); // a live demo exists
+        Object before = ReflectionTestUtils.getField(signup, "maxAccounts");
+        ReflectionTestUtils.setField(signup, "maxAccounts", 1); // so a cap of one is already reached
+        try {
+            mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("Demos are full right now")))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("Start my demo")));
+            assertThat(users.findByEmailIgnoreCase(email)).isEmpty();
+        } finally {
+            ReflectionTestUtils.setField(signup, "maxAccounts", before);
+        }
+        // The refusal did not use the link up: it works once there is room.
+        mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(redirectedUrl("/"));
+        assertThat(users.findByEmailIgnoreCase(email)).isPresent();
     }
 
     @Test
@@ -219,13 +252,57 @@ class DemoSignupTests {
     }
 
     @Test
-    void anExpiredLinkDoesNothing() throws Exception {
+    void anExpiredLinkOffersToSendAnotherToTheSameAddressWithoutAskingForIt() throws Exception {
         ask(email);
         String token = tokenIn(mailTo(email, 1), "/demo/activate");
         jdbc.update("update demo_request set expires_at = now() - interval '1 minute' where lower(email) = lower(?)", email);
-        mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("not valid")));
+        String masked = email.charAt(0) + "***" + email.substring(email.indexOf('@'));
+
+        for (var req : new org.springframework.test.web.servlet.RequestBuilder[] {
+                get("/demo/activate").param("token", token), post("/demo/activate").param("token", token).with(csrf()) }) {
+            mvc.perform(req).andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("has expired")))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("Send me a new link")))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString(masked)))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(email))))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/forgot"))));
+        }
         assertThat(users.findByEmailIgnoreCase(email)).isEmpty();
+
+        // One press, no typing: a fresh link goes to the address the old one went to.
+        mvc.perform(post("/demo/resend").param("token", token).with(csrf())).andExpect(redirectedUrl("/demo?sent"));
+        Sent fresh = mailTo(email, 2);
+        String newToken = tokenIn(fresh, "/demo/activate");
+        assertThat(newToken).isNotEqualTo(token);
+        mvc.perform(post("/demo/activate").param("token", newToken).with(csrf())).andExpect(redirectedUrl("/"));
+        assertThat(users.findByEmailIgnoreCase(email)).isPresent();
+    }
+
+    @Test
+    void aLinkWeDoNotKnowAsksForAnEmailAddressNotALoginOrAPasswordReset() throws Exception {
+        for (String token : new String[] { "no-such-link-" + UUID.randomUUID(), "" }) {
+            var page = mvc.perform(get("/demo/activate").param("token", token)).andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("do not recognise this link")))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("action=\"/demo\"")))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/forgot"))))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Send me a new link"))))
+                    .andReturn();
+            assertThat(page.getResponse().getContentAsString()).doesNotContain("/login?");
+        }
+        // Resending an unknown link sends nothing, to anyone.
+        int before = mailer.sent.size();
+        mvc.perform(post("/demo/resend").param("token", "no-such-link").with(csrf())).andExpect(redirectedUrl("/demo?sent"));
+        Thread.sleep(300);
+        assertThat(mailer.sent).hasSize(before);
+    }
+
+    @Test
+    void aLinkForADemoThatHasEndedOffersAnotherToo() throws Exception {
+        AppUser u = activate(email);
+        String token = tokenIn(mailTo(email, 1), "/demo/activate");
+        jdbc.update("update app_user set expires_at = now() - interval '1 minute' where id = ?", u.id());
+        mvc.perform(get("/demo/activate").param("token", token)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Send me a new link")));
     }
 
     @Test

@@ -15,7 +15,7 @@
   <main>
     <h1>Try Shellogue</h1>
     <p class="muted">Shellogue is a browser workspace for working on Linux machines over SSH. This is a demo of Shellogue, not a hosting service: you get a small temporary machine so you can try it out. Enter your email address and we send you a link. Your demo lasts <span th:text="${hours}">24</span> hours, then the machine and everything on it is deleted.</p>
-    <div class="alert ok" th:if="${param.sent != null}">If that address can have a demo, a link is on its way. It works once and expires in <span th:text="${minutes}">15</span> minutes. Check your spam folder if it does not arrive.</div>
+    <div class="alert ok" th:if="${param.sent != null}">If that address can have a demo, a link is on its way. It stays valid for <span th:text="${hours}">24</span> hours, so you can use it again to get back to your demo. Check your spam folder if it does not arrive.</div>
     <div class="alert warn" th:unless="${mailEnabled}">Email is not set up on this server, so demos cannot be sent.</div>
     <div class="alert warn" th:if="${mailEnabled and full}">All the demo machines are in use right now. Please try again a little later.</div>
     <form method="post" th:action="@{/demo}" th:if="${mailEnabled and !full}">

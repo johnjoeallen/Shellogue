@@ -30,7 +30,9 @@ import org.springframework.stereotype.Service;
  *   <li>An address that belongs to a real account is never touched, and gets no mail.</li>
  *   <li>An address with a live demo gets a sign-in link for it instead of a second account.</li>
  *   <li>Requests are limited per address, per email address, per day overall, and by how many demo accounts exist.</li>
- *   <li>Opening a link only checks it; a button press uses it up, so mail scanners that fetch links do not burn it.</li>
+ *   <li>Opening a link only checks it; a button press uses it, so mail scanners that fetch links do not start a demo.</li>
+ *   <li>The link lasts as long as the demo: the first press creates the account, later presses sign in to that same
+ *       account (without extending it), and the link stops working when the account ends.</li>
  * </ul>
  */
 @Service
@@ -114,15 +116,15 @@ public class DemoSignupService {
 
         String token = newToken();
         jdbc.update("delete from demo_request where lower(email) = lower(?) and used_at is null", mail);
-        jdbc.update("insert into demo_request (id, email, token_hash, expires_at) values (?,?,?, now() + (? * interval '1 minute'))",
-                UUID.randomUUID(), mail, hash(token), linkMinutes);
-        audit.recordQuietly(who, "demo.request.sent", "", "valid " + linkMinutes + " minutes", ip);
+        jdbc.update("insert into demo_request (id, email, token_hash, expires_at) values (?,?,?, now() + (? * interval '1 second'))",
+                UUID.randomUUID(), mail, hash(token), accountLife.toSeconds());
+        audit.recordQuietly(who, "demo.request.sent", "", "valid " + accountLife.toHours() + " hours", ip);
 
         String link = baseUrl + "/demo/activate?token=" + token;
         String body = "Someone asked for a Shellogue demo with this email address. Open the link to start it:\n\n" + link + "\n\n"
-                + "This is a demo of Shellogue, not a hosting service. The link works once and expires in " + linkMinutes
-                + " minutes. Your demo then lasts " + accountLife.toHours()
-                + " hours, after which the machine and everything on it is deleted. "
+                + "This is a demo of Shellogue, not a hosting service. Your demo lasts " + accountLife.toHours()
+                + " hours from when you first open it, after which the machine and everything on it is deleted. "
+                + "The link keeps working until then, so you can use it again to get back to your demo. "
                 + "If this wasn't you, ignore this email: nothing is created unless the link is used.\n";
         mailQueue.submit(() -> {
             try {
@@ -133,29 +135,83 @@ public class DemoSignupService {
         });
     }
 
-    /** The address a valid, unused, unexpired link was sent to. Does not use the link up. */
-    public Optional<String> peek(String token) {
-        if (token == null || token.isBlank()) return Optional.empty();
-        List<String> found = jdbc.queryForList("select email from demo_request where token_hash = ? and used_at is null and expires_at > now()",
-                String.class, hash(token));
-        return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
+    /** What a link is: one that starts a demo, one that goes back to a running demo, one that has run out, or one we do not know. */
+    public enum State { NEW, RETURNING, EXPIRED, UNKNOWN }
+
+    /** {@code email} is where an expired link was sent (so it can be sent again); empty for the other states. */
+    public record Lookup(State state, String email) {
+        public boolean valid() { return state == State.NEW || state == State.RETURNING; }
+        /** For showing: j***@example.com. */
+        public String maskedEmail() { return mask(email); }
     }
 
-    /** Uses the link up and creates the account. Exactly one caller can succeed for a given link. */
+    /** Whether the link is good, and for what. Changes nothing. */
+    public Lookup lookup(String token) {
+        if (token == null || token.isBlank()) return new Lookup(State.UNKNOWN, "");
+        record Row(String email, UUID user, boolean live) { }
+        List<Row> found = jdbc.query("select email, user_id, expires_at > now() from demo_request where token_hash = ?",
+                (rs, i) -> new Row(rs.getString(1), (UUID) rs.getObject(2), rs.getBoolean(3)), hash(token));
+        if (found.isEmpty()) return new Lookup(State.UNKNOWN, ""); // never existed, or long since deleted
+        Row r = found.get(0);
+        if (!r.live()) return new Lookup(State.EXPIRED, r.email());
+        if (r.user() == null) return new Lookup(State.NEW, "");
+        return liveDemo(r.user()).isPresent() ? new Lookup(State.RETURNING, "") : new Lookup(State.EXPIRED, r.email());
+    }
+
+    /** Sends another link to the address an expired link went to. Same limits as asking from scratch; nothing is revealed. */
+    public void resend(String token, String baseUrl, String ip) {
+        Lookup l = lookup(token);
+        if (l.state() != State.EXPIRED) return;
+        request(l.email(), baseUrl, ip);
+    }
+
+    static String mask(String email) {
+        if (email == null) return "";
+        int at = email.indexOf('@');
+        if (at < 1) return "";
+        return email.charAt(0) + "***" + email.substring(at);
+    }
+
+    private Optional<AppUser> liveDemo(UUID id) {
+        return users.findById(id).filter(u -> u.demo() && u.enabled());
+    }
+
+    /**
+     * Uses the link. The first press creates the account (exactly one caller can); later presses sign in to that same
+     * account for as long as it lives, without extending it.
+     */
     public Optional<AppUser> activate(String token, String ip) {
         if (token == null || token.isBlank()) return Optional.empty();
-        List<String> found = jdbc.queryForList("update demo_request set used_at = now() where token_hash = ? and used_at is null and expires_at > now() returning email",
-                String.class, hash(token));
-        if (found.isEmpty()) return Optional.empty();
-        if (full()) { audit.recordQuietly(found.get(0), "demo.activate.refused", "", "demo accounts are at capacity", ip); return Optional.empty(); }
+        String hash = hash(token);
+        List<String> first = jdbc.queryForList("update demo_request set used_at = now() where token_hash = ? and used_at is null and expires_at > now() returning email",
+                String.class, hash);
+        if (first.isEmpty()) return again(hash, ip);
+        String email = first.get(0);
+        if (full()) {
+            jdbc.update("update demo_request set used_at = null where token_hash = ?", hash); // not their fault: the link stays good
+            audit.recordQuietly(email, "demo.activate.refused", "", "demo accounts are at capacity", ip);
+            return Optional.empty();
+        }
         try {
-            AppUser u = accounts.createSelfServiceDemo(found.get(0), Instant.now().plus(accountLife));
+            AppUser u = accounts.createSelfServiceDemo(email, Instant.now().plus(accountLife));
+            // From now on the link belongs to this account and ends with it.
+            jdbc.update("update demo_request set user_id = ?, expires_at = ? where token_hash = ?", u.id(), java.sql.Timestamp.from(u.expiresAt()), hash);
             audit.recordQuietly(u.username(), "demo.activate", "", "expires " + u.expiresAt(), ip);
             return Optional.of(u);
         } catch (IllegalArgumentException e) {
-            audit.recordQuietly(found.get(0), "demo.activate.refused", "", e.getMessage(), ip);
+            audit.recordQuietly(email, "demo.activate.refused", "", e.getMessage(), ip);
             return Optional.empty();
         }
+    }
+
+    /** A link that has started a demo that is still running. */
+    private Optional<AppUser> again(String hash, String ip) {
+        List<UUID> owner = jdbc.query("select user_id from demo_request where token_hash = ? and user_id is not null and expires_at > now()",
+                (rs, i) -> (UUID) rs.getObject(1), hash);
+        if (owner.isEmpty()) return Optional.empty();
+        Optional<AppUser> u = liveDemo(owner.get(0));
+        u.ifPresent(x -> audit.recordQuietly(x.username(), "demo.link.reused", "", "signed in again with the demo link", ip));
+        return u;
     }
 
     @Scheduled(fixedDelayString = "PT1H")
