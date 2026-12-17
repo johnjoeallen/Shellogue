@@ -36,8 +36,9 @@ final class Recipe {
     private final Map<String, Var> vars;
     private final List<Steps.Step> steps;
     private final JsonNode view;
+    private final String defaultView; // "table" or "chart" when the recipe says which to open with, else null
 
-    private Recipe(String id, String title, Pattern command, Pattern firstLine, Set<String> names, Map<String, Var> vars, List<Steps.Step> steps, JsonNode view) {
+    private Recipe(String id, String title, Pattern command, Pattern firstLine, Set<String> names, Map<String, Var> vars, List<Steps.Step> steps, JsonNode view, String defaultView) {
         this.id = id;
         this.title = title;
         this.command = command;
@@ -46,6 +47,7 @@ final class Recipe {
         this.vars = vars;
         this.steps = steps;
         this.view = view;
+        this.defaultView = defaultView;
     }
 
     String id() { return id; }
@@ -58,7 +60,7 @@ final class Recipe {
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("not valid JSON: " + e.getMessage());
         }
-        Steps.known(r, "id", "title", "match", "vars", "steps", "view");
+        Steps.known(r, "id", "title", "match", "vars", "steps", "view", "default");
         String id = Steps.text(r, "id", null, true);
         if (!id.matches("[a-z][a-z0-9-]{0,40}")) throw new IllegalArgumentException("\"id\" must be lower case letters, digits and dashes");
         try {
@@ -119,7 +121,14 @@ final class Recipe {
                 case "table" -> Steps.known(view, "type", "label", "value", "sortable");
                 default -> Steps.known(view, "type");
             }
-            return new Recipe(id, title, command, firstLine, Set.copyOf(names), vars, List.copyOf(steps), view);
+            String defaultView = r.has("default") ? Steps.text(r, "default", null, true) : null;
+            if (defaultView != null) {
+                if (!defaultView.equals("table") && !defaultView.equals("chart")) throw new IllegalArgumentException("\"default\" must be \"table\" or \"chart\"");
+                if (type.equals("tree") || type.equals("document")) throw new IllegalArgumentException("\"default\" only applies to a table or a chart; a " + type + " has one view");
+                boolean canChart = type.equals("bars") || type.equals("donut") || (view.has("label") && view.has("value"));
+                if (defaultView.equals("chart") && !canChart) throw new IllegalArgumentException("\"default\": \"chart\" needs the view to name a label and a value column");
+            }
+            return new Recipe(id, title, command, firstLine, Set.copyOf(names), vars, List.copyOf(steps), view, defaultView);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("recipe \"" + id + "\": " + e.getMessage());
         }
@@ -201,6 +210,7 @@ final class Recipe {
             throw new RecipeFailure("the steps did not end with a table or a tree");
         }
         ds.set("view", view);
+        if (defaultView != null) ds.put("defaultView", defaultView); // parse() refused it for a tree or a document
         return ds;
     }
 

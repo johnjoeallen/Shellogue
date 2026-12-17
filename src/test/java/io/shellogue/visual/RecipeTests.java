@@ -309,6 +309,29 @@ class RecipeTests {
         assertThatThrownBy(() -> Recipe.parse(json)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining(reason);
     }
 
+    private static String withDefault(String view, String dflt) {
+        return "{\"id\":\"t\",\"match\":{\"command\":\"^t\"},\"steps\":[{\"table\":{\"columns\":[\"A\",\"B\"],\"header\":false}},{\"convert\":{\"B\":\"number\"}}],"
+                + (dflt == null ? "" : "\"default\":\"" + dflt + "\",") + "\"view\":" + view + "}";
+    }
+
+    @Test
+    void aRecipeCanSayWhichViewToOpenWith() {
+        String bars = "{\"type\":\"bars\",\"label\":\"A\",\"value\":\"B\"}";
+        assertThat(Recipe.parse(withDefault(bars, null)).run("t", "x 1\n").has("defaultView")).as("not set unless the recipe says").isFalse();
+        assertThat(Recipe.parse(withDefault(bars, "table")).run("t", "x 1\n").get("defaultView").asString()).isEqualTo("table");
+        assertThat(Recipe.parse(withDefault("{\"type\":\"table\",\"label\":\"A\",\"value\":\"B\"}", "chart")).run("t", "x 1\n").get("defaultView").asString()).isEqualTo("chart");
+    }
+
+    @Test
+    void aDefaultViewThatCannotApplyIsRefusedWhenTheRecipeLoads() {
+        String bars = "{\"type\":\"bars\",\"label\":\"A\",\"value\":\"B\"}";
+        assertBad(withDefault(bars, "raw"), "\"default\" must be");
+        assertBad(withDefault(bars, "tree"), "\"default\" must be");
+        assertBad(withDefault("{\"type\":\"table\"}", "chart"), "needs the view to name a label and a value");
+        assertBad(withDefault("{\"type\":\"tree\"}", "table"), "has one view");
+        assertBad(withDefault("{\"type\":\"document\"}", "table"), "has one view");
+    }
+
     @Test
     void aViewThatNamesAColumnThatIsNotThereMakesNoDataset() {
         Recipe r = Recipe.parse("{\"id\":\"t\",\"match\":{\"command\":\"^t\"},\"steps\":[{\"table\":{\"columns\":[\"A\",\"B\"],\"header\":false}}],"
