@@ -10,7 +10,10 @@ export function renderRaw(raw) {
 
 /** A bar row with an arrow at the start of the line that expands the rest of that row's columns. */
 function expandableRow(ds, r, label, cells) {
-  const detail = h('div', { class: 'bar-detail', hidden: true }, ds.columns.map((c) => h('span', { class: 'kv' },
+  // The label and the bar's value are already on the line, so the expanded part shows only the other columns.
+  const extra = ds.columns.filter((c) => c.name !== ds.labelColumn && c.name !== ds.valueColumn);
+  if (!extra.length) return h('div', { class: 'bar-row' }, h('span', { class: 'bar-arrow-spacer' }), ...cells);
+  const detail = h('div', { class: 'bar-detail', hidden: true }, extra.map((c) => h('span', { class: 'kv' },
     h('span', { class: 'k', text: c.name }), h('span', { class: 'v', text: String(fmtCell(r[c.name], c)) }))));
   const arrow = h('button', {
     class: 'bar-arrow', type: 'button', 'aria-expanded': 'false', 'aria-label': `Show details for ${label}`, title: 'Show details',

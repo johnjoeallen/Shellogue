@@ -492,7 +492,10 @@ function renderComposer() {
 
   const items = () => {
     const m = /^\/(\S*)$/.exec(input.value);
-    return m ? matchCommands(m[1]) : [];
+    if (!m) return [];
+    // A command typed out in full needs no suggestions: the palette would only get in the way of Enter and the arrow keys.
+    if (m[1] && findCommand(m[1].toLowerCase())) return [];
+    return matchCommands(m[1]);
   };
   const drawPalette = () => {
     const list = items();
@@ -504,14 +507,15 @@ function renderComposer() {
     }, h('code', { text: '/' + x.name }), h('span', { text: x.summary }), h('small', { text: x.args }))));
   };
   // Up/Down walk the commands sent in this browser tab (like a shell); your unsent text is kept as the draft.
-  const history = commandHistory();
-  let cursor = history.length;
+  let cursor = commandHistory().length; // "one past the newest" means the draft you are typing
   let draft = '';
   const recall = (delta) => {
+    const history = commandHistory();
     if (cursor === history.length) draft = input.value;
     cursor = Math.min(Math.max(cursor + delta, 0), history.length);
     input.value = cursor === history.length ? draft : history[cursor];
     input.setSelectionRange(input.value.length, input.value.length);
+    drawPalette();
   };
   const submit = () => {
     const text = input.value;
@@ -540,11 +544,11 @@ function renderComposer() {
       const x = list[state.paletteIndex];
       if (list.length && input.value !== '/' + x.name) { input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); if (x.args) return; }
       submit();
-    } else if (e.key === 'ArrowUp' && history.length && cursor > 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+    } else if (e.key === 'ArrowUp' && cursor > 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
         && !input.value.slice(0, input.selectionStart).includes('\n')) {
       e.preventDefault();
       recall(-1);
-    } else if (e.key === 'ArrowDown' && cursor < history.length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+    } else if (e.key === 'ArrowDown' && cursor < commandHistory().length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
         && !input.value.slice(input.selectionEnd).includes('\n')) {
       e.preventDefault();
       recall(1);
