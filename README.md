@@ -141,11 +141,19 @@ It runs a fixed `man` or `info` command on a separate channel of the conversatio
 
 ### Terminal mode
 
-`/terminal` opens a real terminal for full-screen programs such as `vim`, `top`, `htop` and `nano`: xterm.js in the browser, a pseudo-terminal on the host, with resize, colours and the mouse.
+`/terminal` (or **+ Terminal**) opens a real terminal for full-screen programs such as `vim`, `top`, `htop` and `nano`: xterm.js in the browser, a pseudo-terminal on the host, with resize, colours and the mouse.
 
-![htop running in the terminal view, with a Close terminal button above it](docs/images/ui-terminal.png)
+![A conversation with tabs for Chat, Terminal 1 and Terminal 2, and top running in Terminal 2](docs/images/ui-terminal.png)
 
-It is a separate shell on its own SSH connection, started in the conversation's current directory. It does not share the conversation's variables or aliases, stopping a command in the conversation never affects it, and closing it (or reloading the page) stops whatever is running in it. Users can hold five at once. It checks access on every message, so removing a user's access closes it at once.
+A conversation is a set of tabs: its **Chat** and any number of terminals. Each terminal is a separate shell on its own SSH connection, started in the conversation's current directory. It does not share the conversation's variables or aliases, and stopping a command in the chat never affects it.
+
+- **Switching tabs ends nothing.** A hidden terminal keeps running, and the chat keeps working while you are in a terminal. The **x** on a tab closes that terminal (and what runs in it) and nothing else.
+- **A terminal outlives the page.** Reload, or lose the connection, and the terminal and its program keep running. A reloaded page lists the running terminals as tabs; pick one to reattach, and you see its recent output again (the last 64 KiB of text, kept in memory only) and carry on. A full-screen program redraws itself. A tab marked *disconnected* reconnects when clicked.
+- **One window at a time.** Opening a terminal in a second window takes it from the first, which shows *moved*; click the tab there to take it back.
+- **When a terminal ends:** you close it, its program exits, the conversation is blocked or revoked (every terminal of that conversation closes at once), the session has had no typing for 30 minutes, or nobody has looked at it for 15 minutes.
+- **Limits** (settings, see below): 4 per conversation and 8 per user by default, and 2 for a self-service demo account, so a runaway page cannot flood a host. A connection the host refuses or does not answer is retried twice before the tab reports it.
+
+Access is checked on every message, so removing a user's access closes every terminal at once.
 
 You rarely need to ask for it. Shellogue notices when a command needs a terminal:
 
@@ -209,7 +217,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
 - **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
 
-Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept), keeping a terminal across a page reload, `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
+Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept), `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
 
 **Known issue.** Changing `SHELLOGUE_SECRET` makes every stored per-user SSH key unreadable, and the failure looks like "The host refused the key for ... The public key may not be installed". It should say the secret changed, or the application should refuse to start with a clear message. Until it is fixed, keep the secret stable; after a change, each user's new public key has to be installed on their hosts again.
 
@@ -257,6 +265,8 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | The sandbox VM's SSH host key, pinned (print it with `demo-vm/vm.sh host-key`) | `SHELLOGUE_DEMO_CONTROL_HOST_KEY` | none (required when enabled) |
 | How long a sandbox may sit idle before it is removed | `SHELLOGUE_DEMO_IDLE_TTL` | `30m` |
 | Images offered, as `key:Label` pairs (the keys must exist in the VM's `/etc/shellogue-sandbox.conf`) | `SHELLOGUE_DEMO_IMAGES` | `debian13:Debian 13,ubuntu24:Ubuntu 24.04` |
+| Terminals open at once: per conversation, per user, per demo account | `SHELLOGUE_TERMINALS_PER_CONVERSATION`, `_PER_USER`, `_PER_DEMO_USER` | `4`, `8`, `2` |
+| Minutes a terminal may run with no page attached before it is closed | `SHELLOGUE_TERMINALS_DETACHED_MINUTES` | `15` |
 | Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |
 | Failed sign-ins per account / per address before sign-in locks, and the window | `SHELLOGUE_LOGIN_MAX_FAILURES`, `_MAX_FAILURES_PER_IP`, `_WINDOW_MINUTES` | `5`, `20`, `15` |
 | SMTP for emailed sign-in and reset links (blank host: off) | `SHELLOGUE_SMTP_HOST`, `_PORT`, `_STARTTLS`, `_FROM` | unset, `587`, `true`, the username |

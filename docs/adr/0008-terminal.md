@@ -13,9 +13,9 @@ is what makes streaming, exit status and structured output possible. It also mea
 **A real terminal on its own SSH connection.** `/terminal` opens a login shell on a pseudo-terminal, through a second
 connection for the same user, host and account. It is not the conversation's shell and does not share its variables or
 aliases; it starts in the conversation's current working directory. Stopping a command in the conversation never kills
-a program in the terminal, and closing the terminal never touches the conversation. The terminal lives and dies with
-its browser connection: reloading the page or closing the tab ends it and stops what runs in it. A terminal nobody types
-in for 30 minutes is closed with the rest of an idle session. A user may hold five at once.
+a program in the terminal, and closing the terminal never touches the conversation. A terminal nobody types in for 30
+minutes is closed with the rest of an idle session. (How many may be open, and what happens when the page goes away,
+changed: see "Several terminals" below.)
 
 **xterm.js, vendored.** `@xterm/xterm` and `@xterm/addon-fit` are checked in unmodified under `static/vendor/xterm/`
 with their MIT licence, downloaded from the npm registry (no Node.js or npm in the build) and checked against the
@@ -60,5 +60,36 @@ Nothing is ever re-run automatically: a command that failed may have partly run,
 - Access is checked on every message, and revoking access, blocking the host or deleting the account closes the terminal.
 - The terminal is an extra way to run anything the account can, with no per-command record. See above.
 - Output flow control is crude: a program that floods the terminal faster than the browser reads gets the connection cut.
-- Not done: keeping a terminal across page reloads, tabs for several terminals in one conversation, file upload and
-  download through the terminal, and recording sessions (deliberately).
+- Not done: file upload and download through the terminal, and recording sessions (deliberately).
+
+## Several terminals, kept across reloads (amended 2026-12-17)
+
+The first version had one terminal per conversation, tied to its browser connection: a reload ended it. That made
+switching between the chat and a terminal destructive. It is now:
+
+**A conversation is a set of tabs.** The chat, plus any number of terminals, each on its own SSH connection. Switching
+tabs hides and shows; only the **x** on a tab ends that terminal. Terminal frames are never moved in the page, because
+moving an iframe reloads it and would drop its connection; they live in a permanent layer and are shown and hidden.
+
+**A terminal outlives its browser connection.** A page *attaches* to a terminal and *detaches* when it goes away; the
+program keeps running. Attaching replays the last 64 KiB of output (an in-memory ring buffer, never stored, discarded with
+the terminal; the first line is dropped when output has wrapped so it never starts in the middle of a character or an
+escape sequence) and then streams live. Only text is replayed, so after attaching the terminal is made one row shorter
+and then restored, which makes a full-screen program redraw. One page is attached at a time: attaching replaces the
+previous page, which is told. The cost of surviving is that a program can keep running with nobody watching, so:
+
+- a terminal with no page attached for 15 minutes is closed (`SHELLOGUE_TERMINALS_DETACHED_MINUTES`);
+- the session's 30-minute idle rule (no typing) still closes everything;
+- blocking or revoking access closes every terminal of the conversation at once, as before;
+- a terminal id is a random UUID found only inside a conversation the user owns, after the usual access check.
+
+**Limits are settings, not constants:** 4 per conversation and 8 per user by default, 2 per self-service demo account,
+because demo users share a small pool of sandbox machines. The numbers are starting points, not measurements.
+
+**A refused connection is retried.** sshd drops some connections at random when many logins are in progress
+(`MaxStartups`), so opening a terminal retries a refused or unanswered connection twice, with a short pause. Failures that
+will not go away (a changed host key, a rejected key, no access) are never retried. A reloaded page attaches to its
+terminals one at a time, when each tab is picked, which also keeps the burst small.
+
+**Audit:** opening and closing are recorded as before, and attaching is recorded too (which terminal, from which
+address). Typed text and screen contents still are not.

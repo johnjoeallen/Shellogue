@@ -38,7 +38,11 @@
           <span id="status" class="status"></span>
         </div>
       </header>
+      <nav id="tabs" class="tabs" aria-label="Shells on this host" hidden></nav>
       <section id="view" class="view"></section>
+      <!-- Terminal frames live here for as long as their terminals do. A frame that is moved in the page is reloaded,
+           which would drop its connection, so frames are only ever shown and hidden, never re-inserted. -->
+      <section id="terminal-layer" class="terminal-layer" hidden></section>
       <footer id="composer" class="composer"></footer>
     </main>
     <aside id="help" class="help-panel" aria-label="Manual" hidden></aside>
