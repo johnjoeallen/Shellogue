@@ -5,7 +5,7 @@ export const COMMANDS = [
   { name: 'connect', args: '<host> [account]', summary: 'Connect or open a conversation on a host' },
   { name: 'disconnect', args: '', summary: 'Close the current SSH connection' },
   { name: 'sessions', args: '', summary: 'List active conversations and sessions' },
-  { name: 'visual', args: '', summary: 'Toggle graphical output' },
+  { name: 'visual', args: '[reset]', summary: 'Toggle graphical output; reset forgets your Table/Chart choices' },
   { name: 'man', args: '[section] <topic>', summary: 'Show a manual page from the host in a panel beside the chat' },
   { name: 'info', args: '<topic> | <manual> <node>', summary: 'Show an Info manual from the host in a panel beside the chat' },
   { name: 'terminal', args: '', summary: 'Toggle traditional terminal view' },

@@ -25,6 +25,7 @@ const state = {
   demoBusy: null, // key of the sandbox being started
   demoError: '',
   demoWait: null, // { position, message } while waiting for a free machine
+  visualPrefs: {}, // recipe id -> 'table' | 'chart', this user's last choice, loaded after sign-in
   live: false, // true when the user has real hosts; otherwise the simulated demo is shown
 };
 
@@ -82,7 +83,7 @@ function runShell(conv, text, plain = false) {
     visualise(csrfHeaders(), text, block.raw).then((ds) => {
       if (!ds) return;
       block.dataset = ds;
-      block.view = conv.visual ? 'native' : 'raw'; // fixed at run time; toggling never rewrites old blocks
+      block.view = conv.visual ? initialView(ds) : 'raw'; // fixed at run time; toggling never rewrites old blocks
       refreshBlock(block);
     });
   }, 35);
@@ -128,7 +129,10 @@ const handlers = {
   disconnect: (c) => { if (c.live) return note(c, 'Not available yet', 'Live shells end when idle or when an administrator removes your access.'); hostOf(c.host).state = 'disconnected'; note(c, `Disconnected from ${c.host}`, 'Shell state on the host may be lost. History here is kept.'); renderNav(); updateHeader(); },
   sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
-  visual: (c) => { c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); },
+  visual: (c, args) => {
+    if ((args[0] || '').toLowerCase() === 'reset') return resetViewChoices(c);
+    c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); 
+  },
   man: (c, args) => manual(c, parseMan(args), 'Usage: /man [section] <topic>, for example /man ls or /man 5 passwd'),
   info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
   terminal: (c) => (c.live ? (c.terminal ? closeTerminal(c) : openTerminal(c)) : (c.terminal = !c.terminal, render())),
@@ -284,6 +288,33 @@ function viewsFor(b) {
   return nativeIsChart(ds) || (ds.labelColumn && ds.valueColumn) ? ['table', 'chart'] : ['table'];
 }
 
+/**
+ * The view a new output opens with: what this user chose last time for this recipe's output, else what the recipe says
+ * (its "default"), else the recipe's own drawing ('native'). A choice that no longer fits the output is ignored.
+ */
+function initialView(ds) {
+  const fits = (v) => v && viewsFor({ dataset: ds }).includes(v);
+  const chosen = state.visualPrefs[ds.adapter];
+  if (fits(chosen)) return chosen;
+  return fits(ds.defaultView) ? ds.defaultView : 'native';
+}
+
+/** Remembers a Table or Chart click for this recipe's future output. Raw is never remembered, and a failure to save is harmless. */
+function rememberView(b, view) {
+  const recipe = b.dataset?.adapter;
+  if (!recipe || (view !== 'table' && view !== 'chart')) return;
+  if (state.visualPrefs[recipe] === view) return;
+  state.visualPrefs[recipe] = view;
+  fetch(`/api/preferences/visual/${encodeURIComponent(recipe)}`, { method: 'PUT', headers: csrfHeaders(), body: JSON.stringify({ view }) }).catch(() => {});
+}
+
+/** /visual reset: forget the Table/Chart choices, so each recipe's own default applies again. */
+function resetViewChoices(c) {
+  state.visualPrefs = {};
+  fetch('/api/preferences/visual', { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
+  note(c, 'View choices forgotten', 'Output opens with each recipe\'s own default again. Earlier blocks are unchanged.');
+}
+
 function setView(b, view) {
   if (view === 'raw') b.view = 'raw';
   else if (!viewsFor(b).includes(view)) return false;
@@ -416,7 +447,7 @@ function outputCard(b) {
   showTitle ? h('h3', { text: b.dataset.title }) : null,
   h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
   b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : !offerVisual ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
-    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && v === nativeChip(b.dataset)) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
+    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && v === nativeChip(b.dataset)) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); if (setView(b, v)) rememberView(b, v); } })),
     offerVisual ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
   ));
 }
@@ -898,7 +929,7 @@ function onServerMessage(m) {
       block.durationMs = m.ms;
       if (m.cwd) conv.shell.cwd = m.cwd;
       block.dataset = block.truncated || block.plain ? null : (m.dataset || null); // made on the server by a recipe, from the same output; none for a \\command
-      block.view = conv.visual && block.dataset ? 'native' : 'raw';
+      block.view = conv.visual && block.dataset ? initialView(block.dataset) : 'raw';
       refreshBlock(block);
       if (block.truncated) note(conv, 'Output truncated in the page', 'Only the first 1 MiB is shown, and it is not stored anywhere else yet.');
       if (m.note) note(conv, m.exit === 130 ? 'Interrupted' : 'Shell note', m.note, m.exit === 130 ? undefined : 'error');
@@ -1071,6 +1102,8 @@ const meReady = fetch('/api/me', { cache: 'no-store', headers: { Accept: 'applic
 // ---------- who is signed in ----------
 meReady.then((me) => {
     if (!me) return;
+    // After /api/me, not beside it: that call is the one that creates the CSRF token. A failure just means the recipes' own defaults apply.
+    fetch('/api/preferences/visual', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : {})).then((p) => { state.visualPrefs = p || {}; }).catch(() => {});
     const who = document.getElementById('who');
     who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));
     if (me.expiresAt) {

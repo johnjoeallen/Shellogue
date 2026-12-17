@@ -48,6 +48,7 @@ missing field) makes the recipe produce nothing, so you see the real output inst
 | `vars` | Values read from the command line, for steps to use (below). |
 | `steps` | The pipeline, below. |
 | `view` | How to draw the result, below. |
+| `default` | Optional: `"table"` or `"chart"`, the button the result opens with. Without it, a result opens as its `view` is drawn (bars and rings are the chart, a table is the table). Only for tables and charts: a tree or a document has one view, so `default` is refused there, and `"chart"` needs the view to name a `label` and a `value`. A user's own choice (below) wins over it. |
 
 Regular expressions are Java regular expressions, written in JSON, so a backslash is doubled: `\\s` for `\s`.
 
@@ -103,6 +104,8 @@ Within one bundle of short flags (`-bm`), the first rule that matches wins, not 
 | `tree` | A tree whose branches open and close | none. Click an arrow or its row (or use Enter and Space on the arrow); Expand all and Collapse all are above it. A tree of up to 60 nodes opens fully, a larger one opens two levels. |
 | `document` | A formatted document | none; needs a `document` step |
 
+**Which view opens first.** For each new output, in this order: the user's own last Table or Chart choice for this recipe, then the recipe's `default`, then the way its `view` is drawn. Clicking Table or Chart on an output saves that choice for the recipe's later outputs (per user, kept on the server, so it follows them to another browser). Raw is never saved: looking at the raw text once does not turn graphics off for good, and `/visual` is the switch for that. `/visual reset` forgets every saved choice. A saved choice that does not fit an output is ignored.
+
 Columns not shown on the line are available under the arrow at the start of each bar. The view may only name columns
 and rows that exist and are the right type; otherwise the recipe produces nothing.
 
@@ -114,10 +117,10 @@ This is what the page receives, and what any future consumer (such as the AI ass
 { "adapter": "df", "title": "Disk utilisation", "source": "df -h", "kind": "table",
   "columns": [ { "name": "Size", "type": "number", "unit": "bytes" }, ... ],
   "rows": [ { "Filesystem": "tmpfs", "Size": 833617920, "Use%": 1, "Mounted": "/etc/hosts" }, ... ],
-  "labelColumn": "Mounted", "valueColumn": "Use%", "view": { "type": "bars", ... } }
+  "labelColumn": "Mounted", "valueColumn": "Use%", "view": { "type": "bars", ... }, "defaultView": "table" }
 ```
 
-A tree has `"kind": "tree"` and `roots`, each `{label, detail, children}`.
+`defaultView` is only there when the recipe sets `default`. A tree has `"kind": "tree"` and `roots`, each `{label, detail, children}`.
 
 A document has `"kind": "document"`, `"format": "markdown"` and `blocks`: headings `{t:"h", level, c}`, paragraphs `{t:"p", c}`, code `{t:"code", lang, text}`, quotes, lists (`ul`/`ol` with `items`, each with an optional `task` and its blocks), tables, rules, and raw HTML kept as literal text `{t:"html", text}`. Inline content `c` is a list of `text`, `code`, `em`, `strong`, `del`, `br`, `link` (an `http`/`https` `url` only) and `img` (named, never loaded). Nothing in it is markup.
 
