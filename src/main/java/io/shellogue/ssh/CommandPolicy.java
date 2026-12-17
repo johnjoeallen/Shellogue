@@ -9,8 +9,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Temporary global restriction on what a browser user may run (until the rest of the security model is in
- * place). When enabled, a command is accepted only if it is one simple command whose name is on a short list
+ * Optional global restriction on what a browser user may run. It is off by default now: every command a user with a
+ * grant types is run, and is recorded in the audit log first. Set {@code SHELLOGUE_RESTRICT_COMMANDS=true} to turn it
+ * back on. When enabled, a command is accepted only if it is one simple command whose name is on a short list
  * of read-only commands and whose arguments use a deliberately narrow character set.
  *
  * <p>The checks are strict rather than clever: the input is never parsed as shell. Anything that could chain,
@@ -33,7 +34,7 @@ public class CommandPolicy {
     private final Set<String> allowed;
 
     public CommandPolicy(
-            @Value("${shellogue.commands.restrict:true}") boolean enabled,
+            @Value("${shellogue.commands.restrict:false}") boolean enabled,
             @Value("${shellogue.commands.allowed:ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd}") String allowed) {
         this.enabled = enabled;
         this.allowed = new LinkedHashSet<>(Arrays.stream(allowed.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());

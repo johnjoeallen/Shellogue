@@ -138,7 +138,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Sign-in throttling.** Failed sign-ins are counted per account (by the account the name or email resolves to, and unknown names count the same) and per address. After five failures in 15 minutes the account refuses sign-in, even with the right password, until they age out.
 - **Forgot password.** `/forgot` emails a single-use link, valid for 15 minutes, that either signs you in or lets you choose a new password. The answer is the same whether or not the account exists, requests are rate limited, and the link's host is taken from the browser only if it is in `SHELLOGUE_ALLOWED_ORIGINS`. A sign-in link also clears a lock-out. It needs SMTP configured and an email address on the account.
 - **Command history.** Up and Down in the command box walk the commands you sent in this tab.
-- **Demo sandboxes (planned, not built).** An optional, off-by-default feature that gives a demo user a throwaway Debian 13 or Ubuntu container as their host, with no administrator involved. It uses the normal key, host and shell code, a dedicated Docker-in-Docker daemon and hardened, short-lived containers. See [the specification](docs/demo-sandboxes.md) and [ADR 0007](docs/adr/0007-demo-sandboxes.md).
+- **Demo sandboxes (off by default).** A user flagged as a *demo user* can click "Debian 13" or "Ubuntu 24.04" and get a throwaway machine as their only host, with no administrator involved, and can use nothing else. It is an ordinary SSH target using the normal key, host and shell code. The containers run as rootless Podman on a dedicated virtual machine with no network access, and Shellogue reaches that VM only through one restricted SSH command, so the web app holds no container runtime credential. Idle sandboxes are removed. See [Running a demo](docs/running-a-demo.md), [the specification](docs/demo-sandboxes.md) and [ADR 0007](docs/adr/0007-demo-sandboxes.md).
 - **UI prototype.** The conversational interface described above, running on simulated hosts and a simulated shell: the `/` palette, persistent shell state, streaming output, visualisation for `df`, `free`, `lsblk -J` and `ps`, retrospective Raw/Table/Chart/Tree views, CSV export, `/watch`, pinned dashboards, a host configuration form and a simulated AI approval card. A "Demo · simulated data" badge is always shown.
 - **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
 - **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
@@ -179,7 +179,12 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Reset a lost admin password for one start (then remove it) | `SHELLOGUE_RESET_ADMIN` | `false` |
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
 | Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
-| Restrict browser commands to the safe list (temporary, global) | `SHELLOGUE_RESTRICT_COMMANDS` | `true` |
+| Restrict browser commands to the safe list (optional, global; every command is audited either way) | `SHELLOGUE_RESTRICT_COMMANDS` | `false` |
+| Enable demo sandboxes (see [Running a demo](docs/running-a-demo.md)) | `SHELLOGUE_DEMO_ENABLED` | `false` |
+| Sandbox VM address and control SSH port and user | `SHELLOGUE_DEMO_HOST`, `SHELLOGUE_DEMO_CONTROL_PORT`, `SHELLOGUE_DEMO_CONTROL_USER` | `127.0.0.1`, `2200`, `sandbox` |
+| The sandbox VM's SSH host key, pinned (print it with `demo-vm/vm.sh host-key`) | `SHELLOGUE_DEMO_CONTROL_HOST_KEY` | none (required when enabled) |
+| How long a sandbox may sit idle before it is removed | `SHELLOGUE_DEMO_IDLE_TTL` | `30m` |
+| Images offered, as `key:Label` pairs (the keys must exist in the VM's `/etc/shellogue-sandbox.conf`) | `SHELLOGUE_DEMO_IMAGES` | `debian13:Debian 13,ubuntu24:Ubuntu 24.04` |
 | Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |
 | Failed sign-ins per account / per address before sign-in locks, and the window | `SHELLOGUE_LOGIN_MAX_FAILURES`, `_MAX_FAILURES_PER_IP`, `_WINDOW_MINUTES` | `5`, `20`, `15` |
 | SMTP for emailed sign-in and reset links (blank host: off) | `SHELLOGUE_SMTP_HOST`, `_PORT`, `_STARTTLS`, `_FROM` | unset, `587`, `true`, the username |

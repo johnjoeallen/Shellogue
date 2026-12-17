@@ -1,0 +1,28 @@
+# A throwaway SSH target for Shellogue's demo sandboxes. One Containerfile, any Debian-family base:
+#
+#   docker build -f demo-images/Containerfile --build-arg BASE=debian:trixie-slim -t shellogue-demo:debian13 demo-images
+#   docker build -f demo-images/Containerfile --build-arg BASE=ubuntu:24.04 -t shellogue-demo:ubuntu24 demo-images
+#
+# Key authentication only. sshd listens on 2222 so it needs no privileged port, and the container runs with almost
+# no capabilities (see demo-vm/shellogue-sandbox).
+ARG BASE=debian:trixie-slim
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssh-server sudo ca-certificates curl less nano procps iputils-ping \
+ && rm -rf /var/lib/apt/lists/* \
+ && (userdel -r ubuntu 2>/dev/null || true) \
+ && useradd --create-home --uid 1000 --shell /bin/bash demo \
+ && usermod -p '*' demo \
+ && echo 'demo ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/demo \
+ && chmod 440 /etc/sudoers.d/demo \
+ && mkdir -p /run/sshd \
+ # Containers get a small user-namespace range (the wrapper's --userns=auto:size=2048), and sshd's privilege-separation
+ # user would otherwise sit in "nogroup" (65534), which is not mapped, so setgroups() fails and every login is dropped.
+ && (getent group sshd >/dev/null || groupadd -r sshd) \
+ && usermod -g sshd sshd
+COPY sshd_config /etc/ssh/sshd_config
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod 755 /entrypoint.sh
+EXPOSE 2222
+ENTRYPOINT ["/entrypoint.sh"]

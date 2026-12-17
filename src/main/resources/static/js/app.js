@@ -9,7 +9,7 @@ const USER = 'jallen';
 let nextId = 1;
 
 const state = {
-  view: 'conversation', // conversation | dashboard | keys
+  view: 'conversation', // conversation | dashboard | keys | demo
   hosts: HOSTS.map((x) => ({ ...x })),
   conversations: [],
   activeId: null,
@@ -20,6 +20,9 @@ const state = {
   selected: null, // selected output block
   paletteIndex: 0,
   me: null,
+  demoImages: [], // the demo machines a demo user may start: { key, label, host }
+  demoBusy: null, // key of the sandbox being started
+  demoError: '',
   live: false, // true when the user has real hosts; otherwise the simulated demo is shown
 };
 
@@ -418,11 +421,23 @@ function renderKeys() {
     h('p', { class: 'muted', text: 'Hosts are registered by administrators and users request access to an account on a host; users do not type arbitrary hostnames or upload keys.' }))));
 }
 
+/** Shown to a demo user who has no conversation open yet: one button per demo machine. */
+function renderDemoMachines() {
+  clear(document.getElementById('view')).append(h('div', { class: 'blocks' }, h('div', { class: 'card' },
+    h('h3', { text: 'Demo machines' }),
+    h('p', { text: 'Pick a machine to start. It is created for you in a few seconds, you can do anything you like on it, and it is thrown away after it has sat idle for a while.' }),
+    ...state.demoImages.map((i) => h('p', {}, h('button', { class: 'nav-item host', disabled: !!state.demoBusy, onclick: () => startSandbox(i.key) },
+      state.demoBusy === i.key ? 'Starting your sandbox…' : i.label))),
+    state.demoError ? h('p', { class: 'error', role: 'alert', text: state.demoError }) : '',
+    h('p', { class: 'muted', text: 'Demo machines have no internet access and nothing on them is kept.' }))));
+}
+
 function render() {
   renderNav();
   updateHeader();
   if (state.view === 'dashboard') renderDashboard();
   else if (state.view === 'keys') renderKeys();
+  else if (state.view === 'demo') renderDemoMachines();
   else renderConversation();
   renderComposer();
 }
@@ -433,6 +448,7 @@ function updateHeader() {
   const sub = document.getElementById('subtitle');
   const status = document.getElementById('status');
   if (state.view === 'dashboard') { title.textContent = 'Pinned dashboard'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
+  if (state.view === 'demo') { title.textContent = 'Demo machines'; sub.textContent = 'Temporary machines for trying Shellogue'; status.replaceChildren(); document.getElementById('badge').textContent = ''; return; }
   if (state.view === 'keys') { title.textContent = 'SSH identities'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
   title.textContent = c.title;
   const badge = document.getElementById('badge');
@@ -468,6 +484,18 @@ function renderNav() {
       onclick: () => (x.live ? openHost(x.name, acct) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name)).id)),
     }, h('span', { class: 'dot ' + (x.live || x.state === 'connected' ? 'up' : 'down') }), acct ? `${acct}@${x.name}` : x.name))),
     ...(state.live ? [] : [h('div', { class: 'hint', text: 'Demo hosts. Ask an administrator for access to a real host.' })]),
+    ...(state.demoImages.length ? [
+      h('div', { class: 'nav-title', text: 'Demo machines' }),
+      ...state.demoImages.map((i) => h('button', {
+        class: 'nav-item host', disabled: !!state.demoBusy, title: i.host ? 'Open your sandbox' : 'Create a temporary sandbox',
+        onclick: () => startSandbox(i.key),
+      }, h('span', { class: 'dot ' + (i.host ? 'up' : 'down') }), state.demoBusy === i.key ? 'Starting your sandbox…' : i.label)),
+      h('div', { class: 'hint', text: 'Temporary. Removed after a while idle.' }),
+      ...state.demoImages.filter((i) => i.host).map((i) => h('button', {
+        class: 'nav-item conv', disabled: !!state.demoBusy, title: 'Throw this sandbox away and start a fresh one',
+        onclick: () => startSandbox(i.key, true),
+      }, `Reset ${i.label}`)),
+    ] : []),
     h('div', { class: 'nav-title', text: 'Conversations' }),
     ...state.conversations.map((c) => h('button', {
       class: 'nav-item conv' + (state.view === 'conversation' && state.activeId === c.id ? ' current' : ''), onclick: () => openConversation(c.id),
@@ -689,6 +717,45 @@ function onServerMessage(m) {
   }
 }
 
+/** What demo machines this user may start (404 when demo sandboxes are not enabled, 403 for everyone else). */
+async function loadDemoImages() {
+  const r = await fetch('/api/demo', { cache: 'no-store' }).catch(() => null);
+  state.demoImages = r && r.ok ? (await r.json()).images || [] : [];
+}
+
+/** Creates (or reuses, or with reset replaces) the user's sandbox, then opens a shell on it. */
+async function startSandbox(key, reset = false) {
+  if (state.demoBusy) return;
+  state.demoBusy = key;
+  state.demoError = '';
+  render();
+  try {
+    const r = await fetch(`/api/demo/${encodeURIComponent(key)}/${reset ? 'reset' : 'start'}`, { method: 'POST', headers: csrfHeaders() });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.message || 'The sandbox could not be started. Please try again in a moment.');
+    }
+    const j = await r.json();
+    await loadDemoImages();
+    const hosts = await fetch('/api/hosts', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : []));
+    for (const x of hosts) {
+      if (!state.hosts.some((k) => k.live && k.name === x.name)) state.hosts.push({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true });
+    }
+    if (reset) {
+      // A new container has a new shell: forget the old conversation's attachment so it reconnects.
+      for (const c of state.conversations) if (c.live && c.host === j.host) { c.status = 'disconnected'; }
+    }
+    state.demoBusy = null;
+    state.view = 'conversation';
+    openHost(j.host, j.account);
+  } catch (e) {
+    state.demoBusy = null;
+    state.demoError = e.message;
+    if (!state.conversations.length) state.view = 'demo';
+    render();
+  }
+}
+
 /** Creates a conversation on a live host (server side), or throws. */
 async function createLive(name, account) {
   const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name, account }) });
@@ -723,7 +790,8 @@ async function loadLive() {
     fetch('/api/hosts', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
     fetch('/api/conversations', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
   ]);
-  if (!hosts.length) return false;
+  // A demo user starts with no machines: the demo machine buttons are the whole point, so stay live.
+  if (!hosts.length && !state.me?.demo) return false;
   state.live = true;
   state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true }));
   state.conversations = [];
@@ -795,7 +863,14 @@ function startDemo() {
   let live = false;
   try { live = await loadLive(); } catch { /* fall back to the demo */ }
   if (!live) return startDemo();
+  if (state.me?.demo) await loadDemoImages();
   let first = state.conversations[0];
+  if (!first && !state.hosts.length) {
+    // A demo user with no sandbox yet: show the demo machines instead of an empty shell.
+    state.hosts = [];
+    state.view = 'demo';
+    return render();
+  }
   if (!first) {
     try { first = await createLive(state.hosts[0].name, state.hosts[0].account); } catch { return startDemo(); }
   }

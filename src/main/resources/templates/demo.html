@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · demo sandboxes</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1>Demo sandboxes</h1>
+    <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/hosts}">Hosts</a> · <a th:href="@{/admin/users}">Users</a> · <a th:href="@{/admin/audit}">Audit log</a></p>
+    <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
+
+    <h2>Control key</h2>
+    <p>Shellogue reaches the sandbox VM with this key, and the VM lets it run exactly one command (<code>shellogue-sandbox</code>), nothing else. Install it with:</p>
+    <pre><code th:text="${'demo-vm/vm.sh authorize-control ''' + controlKey + ''''}">demo-vm/vm.sh authorize-control 'ssh-ed25519 AAAA…'</code></pre>
+
+    <h2>Images</h2>
+    <ul><li th:each="i : ${images}"><code th:text="${i.key()}">debian13</code> · <span th:text="${i.label()}">Debian 13</span></li></ul>
+
+    <h2>Sandboxes</h2>
+    <p th:if="${sandboxes.isEmpty()}">Nobody has started a sandbox yet. Sandboxes are created when a demo user clicks a demo machine, and removed after they sit idle.</p>
+    <table th:unless="${sandboxes.isEmpty()}">
+      <thead><tr><th>User</th><th>Image</th><th>Host</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+        <tr th:each="s : ${sandboxes}">
+          <td th:text="${s.user}">user</td>
+          <td th:text="${s.image}">debian13</td>
+          <td th:text="${s.host}">demo-debian13-ab12cd34</td>
+          <td th:text="${s.lastUsed}">time</td>
+          <td>
+            <form method="post" th:action="@{/admin/demo/destroy}">
+              <input type="hidden" name="user" th:value="${s.userId}">
+              <input type="hidden" name="image" th:value="${s.image}">
+              <button type="submit">Remove container</button>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

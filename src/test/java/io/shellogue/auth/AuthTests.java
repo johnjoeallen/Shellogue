@@ -54,6 +54,7 @@ class AuthTests {
     @Autowired MockMvc mvc;
     @Autowired BootstrapService bootstrap;
     @Autowired AppUserRepository users;
+    @Autowired io.shellogue.ssh.CommandPolicy commandPolicy;
     @Autowired org.springframework.security.crypto.password.PasswordEncoder encoder;
 
     private MockHttpSession login(String username, String password) throws Exception {
@@ -209,5 +210,13 @@ class AuthTests {
         assertThat(after.passwordHash()).as("password untouched").isEqualTo(before.passwordHash());
         assertThat(after.email()).isEqualTo(before.email());
         assertThat(users.count()).isEqualTo(count);
+    }
+
+    @Test
+    @Order(9)
+    void theConfiguredDefaultsDoNotBlockCommands() {
+        // The property defaults in application.properties are what actually run; they once drifted from the code's own.
+        assertThat(commandPolicy.enabled()).isFalse();
+        assertThat(commandPolicy.allowed()).contains("cd");
     }
 }

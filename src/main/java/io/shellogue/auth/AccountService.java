@@ -74,7 +74,12 @@ public class AccountService {
 
     /** Creates an account with a generated one-time password that must be changed at first login. */
     @Transactional
-    public Created createUser(String username, String email, boolean admin) {
+    public Created createUser(String username, String email, boolean admin) { return createUser(username, email, admin, false); }
+
+    /** A demo user may only use demo sandboxes and cannot be an administrator. */
+    @Transactional
+    public Created createUser(String username, String email, boolean admin, boolean demo) {
+        if (admin && demo) throw new IllegalArgumentException("A demo user cannot be an administrator.");
         String name = username == null ? "" : username.strip().toLowerCase();
         if (!USERNAME.matcher(name).matches()) throw new IllegalArgumentException("Username: 2 to 32 characters, lowercase letters, digits, dot, dash, underscore.");
         String mail = normaliseEmail(email);
@@ -82,7 +87,9 @@ public class AccountService {
         if (users.existsByUsernameIgnoreCase(name)) throw new IllegalArgumentException("That username is taken.");
         if (users.existsByEmailIgnoreCase(mail)) throw new IllegalArgumentException("That email address is already in use.");
         String temp = randomPassword();
-        AppUser u = users.save(new AppUser(name, mail, encoder.encode(temp), admin));
+        AppUser u = new AppUser(name, mail, encoder.encode(temp), admin);
+        if (demo) u.makeDemo();
+        u = users.save(u);
         return new Created(u, temp);
     }
 }

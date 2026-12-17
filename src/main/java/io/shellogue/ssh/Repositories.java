@@ -11,6 +11,7 @@ interface HostRepository extends JpaRepository<Host, UUID> {
     Optional<Host> findByNameIgnoreCase(String name);
     boolean existsByNameIgnoreCase(String name);
     List<Host> findAllByOrderByNameAsc();
+    List<Host> findAllByKindOrderByNameAsc(Host.Kind kind);
 
     @Query("select h from Host h where h.id in (select a.id.hostId from HostAccess a where a.id.userId = ?1) order by h.name")
     List<Host> findAccessibleTo(UUID userId);
@@ -33,4 +34,11 @@ interface UserHostKeyRepository extends JpaRepository<UserHostKey, UserHostKey.K
 
 interface ConversationRepository extends JpaRepository<Conversation, UUID> {
     List<Conversation> findAllByUserIdOrderByCreatedAtAsc(UUID userId);
+}
+
+interface ServiceKeyRepository extends JpaRepository<ServiceKey, String> { }
+
+interface DemoSandboxRepository extends JpaRepository<DemoSandbox, DemoSandbox.Key> {
+    List<DemoSandbox> findAllById_UserId(UUID userId);
+    java.util.Optional<DemoSandbox> findByHostId(UUID hostId);
 }

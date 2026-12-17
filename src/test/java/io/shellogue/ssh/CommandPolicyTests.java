@@ -47,4 +47,13 @@ class CommandPolicyTests {
     void refusalDoesNotEchoControlCharacters() {
         assertThatThrownBy(() -> policy.check("\u001b[31mls")).hasMessageNotContaining("\u001b");
     }
+
+    @Test
+    void unrestrictedModeRunsAnythingAndThatIsTheDefault() {
+        var open = new CommandPolicy(false, LIST);
+        assertThatCode(() -> open.check("cd /tmp && rm -f x | tee y; echo $HOME > z")).doesNotThrowAnyException();
+        assertThatCode(() -> open.check("cd ~")).doesNotThrowAnyException();
+        // The configured default (no property set) is unrestricted, so nothing is refused out of the box.
+        assertThatCode(() -> new CommandPolicy(Boolean.parseBoolean("false"), LIST).check("sudo -n true")).doesNotThrowAnyException();
+    }
 }

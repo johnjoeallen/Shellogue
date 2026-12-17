@@ -66,7 +66,7 @@ public class AccountController {
     Map<String, Object> me(Principal p, CsrfToken csrf) {
         AppUser u = users.findByUsernameIgnoreCase(p.getName()).orElseThrow();
         List<String> warnings = u.admin() && users.countByAdminTrueAndEnabledTrue() < 2 ? List.of("single-admin") : List.of();
-        return Map.of("username", u.username(), "admin", u.admin(), "warnings", warnings,
+        return Map.of("username", u.username(), "admin", u.admin(), "demo", u.demo(), "warnings", warnings,
                 "csrf", Map.of("header", csrf.getHeaderName(), "token", csrf.getToken()));
     }
 }

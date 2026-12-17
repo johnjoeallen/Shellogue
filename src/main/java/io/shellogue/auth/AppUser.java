@@ -33,6 +33,9 @@ public class AppUser {
     @Column(name = "must_change_password", nullable = false)
     private boolean mustChangePassword = true;
 
+    @Column(nullable = false)
+    private boolean demo;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -56,6 +59,12 @@ public class AppUser {
     public String passwordHash() { return passwordHash; }
     public boolean admin() { return admin; }
     public boolean enabled() { return enabled; }
+    /** A demo user may only connect to demo sandboxes, and is never an administrator. */
+    public boolean demo() { return demo; }
+    void makeDemo() {
+        if (admin) throw new IllegalStateException("an administrator cannot be a demo user");
+        this.demo = true;
+    }
     public boolean mustChangePassword() { return mustChangePassword; }
     public Instant passwordChangedAt() { return passwordChangedAt; }
 

@@ -25,9 +25,12 @@ public class ShellSessions {
     private final HostAccessRepository access;
     private final AppUserRepository users;
     private final SshConnector connector;
+    private final org.springframework.beans.factory.ObjectProvider<SandboxEnsurer> sandboxes;
 
     ShellSessions(ConversationRepository conversations, HostRepository hosts, HostAccessRepository access,
-                  AppUserRepository users, SshConnector connector) {
+                  AppUserRepository users, SshConnector connector,
+                  org.springframework.beans.factory.ObjectProvider<SandboxEnsurer> sandboxes) {
+        this.sandboxes = sandboxes;
         this.conversations = conversations;
         this.hosts = hosts;
         this.access = access;
@@ -46,7 +49,28 @@ public class ShellSessions {
             throw new SshFailure(SshFailure.Kind.NO_ACCESS, "You no longer have access to " + c.account() + " on this host.");
         }
         Host host = hosts.findById(c.hostId()).orElseThrow(() -> new SshFailure(SshFailure.Kind.NO_ACCESS, "The host no longer exists."));
+        if (user.demo() && !host.isDemo()) {
+            closeFor(user.id(), c.hostId(), c.account());
+            throw new SshFailure(SshFailure.Kind.NO_ACCESS, "Demo users can only use demo sandboxes.");
+        }
+        // A sandbox may have been reaped since the last visit: bring it back before opening a shell on it.
+        if (host.isDemo() && !byConversation.containsKey(c.id())) {
+            SandboxEnsurer ensurer = sandboxes.getIfAvailable();
+            if (ensurer == null) throw new SshFailure(SshFailure.Kind.UNREACHABLE, "Demo sandboxes are not enabled.");
+            ensurer.ensure(host, user.id());
+        }
         return byConversation.computeIfAbsent(c.id(), k -> new ShellSession(host, c.account(), user.id(), connector));
+    }
+
+    /** The latest moment anybody used a shell on this host, or now if one is mid-command; empty if none is open. */
+    public java.util.Optional<Instant> lastActivity(UUID hostId) {
+        Instant latest = null;
+        for (ShellSession s : byConversation.values()) {
+            if (!s.host().id().equals(hostId)) continue;
+            if (s.busy()) return java.util.Optional.of(Instant.now());
+            if (latest == null || s.lastUsed().isAfter(latest)) latest = s.lastUsed();
+        }
+        return java.util.Optional.ofNullable(latest);
     }
 
     public boolean exists(UUID conversationId) {

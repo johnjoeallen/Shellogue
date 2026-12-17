@@ -41,9 +41,12 @@ public class SshConnector {
     private final KeyCipher cipher;
     private final UserHostKeyRepository keys;
     private final AdminKeyRepository adminKeys;
+    private final ServiceKeyRepository serviceKeys;
     private final SshClient client;
 
-    SshConnector(EgressPolicy egress, KeyCipher cipher, UserHostKeyRepository keys, AdminKeyRepository adminKeys) {
+    SshConnector(EgressPolicy egress, KeyCipher cipher, UserHostKeyRepository keys, AdminKeyRepository adminKeys,
+                 ServiceKeyRepository serviceKeys) {
+        this.serviceKeys = serviceKeys;
         this.egress = egress;
         this.cipher = cipher;
         this.keys = keys;
@@ -87,6 +90,36 @@ public class SshConnector {
         return open(host, host.managementAccount(), () -> adminKeyPair(adminId));
     }
 
+    static final String CONTROL_KEY = "sandbox-control";
+
+    /** Opens a session to the sandbox VM's control account with Shellogue's own control key. The caller closes it. */
+    public ClientSession connectControl(Host control, String account) {
+        return open(control, account, this::controlKeyPair);
+    }
+
+    /** The public half of the key that must be installed on the sandbox VM (restricted to its one command). */
+    public String controlPublicKey() {
+        controlKeyPair();
+        return serviceKeys.findById(CONTROL_KEY).orElseThrow().publicKey();
+    }
+
+    /** The fingerprint of a public key line, as shown to people. */
+    public static String fingerprintOf(String publicKeyLine) {
+        return KeyUtils.getFingerPrint(parse(publicKeyLine));
+    }
+
+    private synchronized KeyPair controlKeyPair() {
+        var stored = serviceKeys.findById(CONTROL_KEY);
+        if (stored.isPresent()) {
+            KeyPair kp = load(stored.get().privateKey());
+            if (kp != null) return kp;
+            serviceKeys.deleteById(CONTROL_KEY);
+        }
+        var fresh = generate("shellogue-sandbox-control");
+        serviceKeys.save(new ServiceKey(CONTROL_KEY, PublicKeyEntry.toString(fresh.pair().getPublic()), fresh.encryptedPrivate()));
+        return fresh.pair();
+    }
+
     /** The identity is produced only after the host key has been verified. */
     private ClientSession open(Host host, String account, java.util.function.Supplier<KeyPair> identity) {
         InetAddress address;
@@ -106,6 +139,8 @@ public class SshConnector {
         };
         SshClient c = SshClient.setUpDefaultClient();
         c.setServerKeyVerifier(verifier);
+        // A server has several host keys: ask for the type we pinned first, or we could be shown another one and refuse it.
+        c.setSignatureFactories(signaturesFor(pinned));
         c.start();
         ClientSession session = null;
         try {
@@ -133,6 +168,25 @@ public class SshConnector {
             if (m.contains("refused")) throw new SshFailure(SshFailure.Kind.REFUSED, "Connection refused by " + host.name() + ".", e);
             throw new SshFailure(SshFailure.Kind.UNREACHABLE, "Could not reach " + host.name() + " (" + rootMessage(e) + ").", e);
         }
+    }
+
+    /**
+     * Every supported signature algorithm, with those that go with this host key's type first. The same list also signs
+     * our own authentication, so none may be dropped; putting the pinned type first makes a server with several host keys
+     * present the one we pinned, instead of one we would then refuse.
+     */
+    static java.util.List<org.apache.sshd.common.NamedFactory<org.apache.sshd.common.signature.Signature>> signaturesFor(PublicKey pinned) {
+        String type = KeyUtils.getKeyType(pinned);
+        var first = new java.util.ArrayList<org.apache.sshd.common.NamedFactory<org.apache.sshd.common.signature.Signature>>();
+        var rest = new java.util.ArrayList<org.apache.sshd.common.NamedFactory<org.apache.sshd.common.signature.Signature>>();
+        for (var f : org.apache.sshd.common.signature.BuiltinSignatures.VALUES) {
+            if (!f.isSupported()) continue;
+            String name = f.getName();
+            boolean matches = name.equals(type) || ("ssh-rsa".equals(type) && name.startsWith("rsa-sha2-"));
+            (matches ? first : rest).add(f);
+        }
+        first.addAll(rest);
+        return first;
     }
 
     private static void closeQuietly(ClientSession s) {

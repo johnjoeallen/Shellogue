@@ -12,9 +12,9 @@ Status: Stage 0 draft. Update whenever a stage adds a trust boundary or a new wa
 ## Deployment assumptions
 
 - Single tenant; isolated from other workloads.
-- No container runtime socket on the host or exposed to any container. The one exception is the optional demo sandbox
-  feature (stage 4A, [ADR 0007](adr/0007-demo-sandboxes.md)): a dedicated Docker-in-Docker daemon on a private network,
-  on an instance that holds no real hosts.
+- No container runtime socket on the host or exposed to any container. The optional demo sandbox feature (stage 4A,
+  [ADR 0007](adr/0007-demo-sandboxes.md)) keeps this: sandboxes run on a separate virtual machine, and Shellogue holds
+  only an SSH key restricted to one forced command there.
 - Secrets come from files, not environment variables or source control.
 
 ## Components and trust boundaries
@@ -26,8 +26,8 @@ Status: Stage 0 draft. Update whenever a stage adds a trust boundary or a new wa
 | Signer | Private keys; verifying approvals; issuing credentials | Serving users; any network path other than its own socket |
 | Database | Inventory, grants, conversations, audit rows | Audit rows editable (insert-only role, hash chain) |
 | Target hosts | Executing authorised commands | Their output (forgeable markers, escape sequences, prompt injection) |
-| Docker-in-Docker daemon (demo only) | Running disposable sandbox containers | Anything else; reachable only from the web app on a private network; root-equivalent, so never on an instance with real hosts |
-| Demo sandbox containers | Being a throwaway SSH target | Network egress, the daemon, other users' sandboxes; limited CPU, memory and processes |
+| Sandbox VM (demo only) | Running rootless Podman sandboxes through one forced command | Anything else; no route out except to Shellogue; disposable and holds nothing of value |
+| Demo sandbox containers | Being a throwaway SSH target | Network egress, other users' sandboxes, the VM's other services; limited CPU, memory and processes |
 | AI provider (Stage 9) | Prompts it is given | Credentials, unredacted context, deciding approvals |
 
 ## Compromised web app
@@ -55,8 +55,8 @@ Cannot (by design, tested in Stage 3):
 | Path traversal and symlinks in file transfer | Remote permissions respected; explicit tests | 7 |
 | Prompt injection from files and logs | Output untrusted; approval shows the real command | 9 |
 | Abuse of the demo approval bypass (granting yourself a real host) | Bypass branches only on `host.kind = DEMO`, set only by the sandbox service; the add-host and grant APIs refuse to create or edit `DEMO` hosts | 4A |
-| Sandbox escape or lateral movement from a demo container | Internal network, no egress by default, dropped capabilities, no Docker socket in containers, resource limits, tmpfs homes | 4A |
-| Docker API abuse through a compromised web app | Dedicated daemon on a private network; feature off by default; never enabled alongside real hosts | 4A |
+| Sandbox escape or lateral movement from a demo container | Rootless Podman with per-container user namespaces, dropped capabilities, no egress, limits, tmpfs homes, isolated VM with no route out | 4A |
+| Container control through a compromised web app | No runtime credential in the web app; its SSH key can run only a validated forced command that always applies the hardened options and cannot choose any | 4A |
 | Demo resource exhaustion | Container cap, per-container limits, idle and absolute lifetimes, reaper | 4A |
 | Audit tampering | Append-only, hash-chained, insert-only role, off-host shipping | 1 |
 

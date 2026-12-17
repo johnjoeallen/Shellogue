@@ -1,0 +1,104 @@
+#cloud-config
+# First-boot configuration for the Shellogue sandbox VM (Debian 13). vm.sh build fills in the @…@ values.
+hostname: shellogue-sandbox
+ssh_pwauth: false
+disable_root: true
+
+users:
+  - name: sandbox
+    uid: 1000
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "@OPERATOR_KEY@"
+
+package_update: true
+packages:
+  - podman
+  - uidmap
+  - passt
+  - crun
+  - netavark
+  - aardvark-dns
+  - dbus-user-session
+  - nftables
+  - fuse-overlayfs
+  - iproute2
+
+write_files:
+  - path: /usr/local/bin/shellogue-sandbox
+    owner: root:root
+    permissions: "0755"
+    encoding: b64
+    content: @WRAPPER_B64@
+  - path: /etc/shellogue-sandbox.conf
+    owner: root:root
+    permissions: "0644"
+    encoding: b64
+    content: @CONF_B64@
+  # The sandbox user may not start new outbound connections, so a container cannot reach the network from here either.
+  # Replies to inbound connections (the published sshd ports) are established, so they still flow.
+  - path: /etc/nftables.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+      table inet shellogue {
+        chain egress {
+          type filter hook output priority 0; policy accept;
+          meta skuid 1000 oifname != "lo" ct state new drop
+        }
+      }
+  - path: /etc/sysctl.d/90-shellogue-sandbox.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      net.ipv4.ping_group_range = 0 2147483647
+      user.max_user_namespaces = 15000
+  # Rootless containers get cpu, memory and pids limits only if cgroup v2 controllers are delegated to the user.
+  - path: /etc/systemd/system/user@.service.d/delegate.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Service]
+      Delegate=cpu cpuset io memory pids
+  - path: /etc/systemd/system/shellogue-sandbox-reap.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Remove Shellogue sandboxes past their absolute lifetime
+      [Service]
+      Type=oneshot
+      User=sandbox
+      Environment=XDG_RUNTIME_DIR=/run/user/1000
+      Environment=SSH_ORIGINAL_COMMAND=reap
+      ExecStart=/usr/local/bin/shellogue-sandbox
+  - path: /etc/systemd/system/shellogue-sandbox-reap.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Reap old Shellogue sandboxes every five minutes
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec=5min
+      [Install]
+      WantedBy=timers.target
+
+runcmd:
+  # useradd may already have allocated a range; only add one if it did not (a duplicate breaks newuidmap).
+  - grep -q '^sandbox:' /etc/subuid || echo 'sandbox:100000:65536' >> /etc/subuid
+  - grep -q '^sandbox:' /etc/subgid || echo 'sandbox:100000:65536' >> /etc/subgid
+  - sysctl --system
+  - loginctl enable-linger sandbox
+  - systemctl daemon-reload
+  - systemctl enable nftables shellogue-sandbox-reap.timer
+  - passwd -l root || true
+
+power_state:
+  mode: poweroff
+  message: Shellogue sandbox VM built
+  timeout: 30
+  condition: true

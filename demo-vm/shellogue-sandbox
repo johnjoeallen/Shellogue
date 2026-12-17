@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# shellogue-sandbox: the only thing Shellogue's control key may run on the sandbox VM.
+#
+# In ~sandbox/.ssh/authorized_keys the control key is pinned to this script (command="...",restrict), so whatever the
+# caller sends arrives only as SSH_ORIGINAL_COMMAND and is parsed here, never by a shell. The caller cannot choose any
+# container option: images come from /etc/shellogue-sandbox.conf, every argument is matched against a strict pattern,
+# and the hardened options below are always applied.
+#
+#   create <user-id> <image-key> <base64 of an ssh-ed25519 public key>
+#       prints: state=created|reused, port=<n>, hostkey=<ssh-ed25519 host key>
+#   destroy <user-id> <image-key>
+#   list
+#   reap          removes sandboxes older than MAX_LIFETIME_SECONDS
+set -euo pipefail
+
+CONF="${SHELLOGUE_SANDBOX_CONF:-/etc/shellogue-sandbox.conf}"
+PODMAN="${PODMAN:-podman}"
+LOCK="${SHELLOGUE_SANDBOX_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/shellogue-sandbox.lock}"
+
+# Defaults, overridable in the root-owned config file.
+BIND=127.0.0.1
+PORT_MIN=22000
+PORT_MAX=22999
+MAX_CONTAINERS=20
+MAX_LIFETIME_SECONDS=14400
+MEMORY=256m
+CPUS=0.5
+PIDS=128
+declare -A IMAGE
+# shellcheck disable=SC1090
+if [ -f "$CONF" ]; then
+    while IFS='=' read -r k v; do
+        case "$k" in
+            ''|'#'*) ;;
+            BIND|PORT_MIN|PORT_MAX|MAX_CONTAINERS|MAX_LIFETIME_SECONDS|MEMORY|CPUS|PIDS) printf -v "$k" '%s' "$v" ;;
+            IMAGE_*) IMAGE["${k#IMAGE_}"]="$v" ;;
+        esac
+    done < "$CONF"
+fi
+
+fail() { echo "error: $*" >&2; exit "${2:-2}"; }
+
+UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+KEY_RE='^[a-z0-9]{1,20}$'
+PUBKEY_RE='^ssh-ed25519 [A-Za-z0-9+/=]{1,200}( [A-Za-z0-9@._:-]{1,64})?$'
+INT_RE='^[0-9]{1,6}$'
+
+for v in PORT_MIN PORT_MAX MAX_CONTAINERS MAX_LIFETIME_SECONDS PIDS; do
+    [[ "${!v}" =~ $INT_RE ]] || fail "bad configuration: $v"
+done
+[[ "$MEMORY" =~ ^[0-9]{1,5}[mg]$ ]] || fail "bad configuration: MEMORY"
+[[ "$CPUS" =~ ^[0-9](\.[0-9]{1,2})?$ ]] || fail "bad configuration: CPUS"
+[[ "$BIND" =~ ^[0-9.]{7,15}$ ]] || fail "bad configuration: BIND"
+
+# SSH_ORIGINAL_COMMAND is split on whitespace into words and never evaluated.
+read -r -a ARGS <<< "${SSH_ORIGINAL_COMMAND:-${*:-}}"
+CMD="${ARGS[0]:-}"
+
+name_for() { echo "shellogue-demo-$1-$2"; }
+labelled() { "$PODMAN" ps -a --filter label=shellogue.demo=true "$@"; }
+
+port_of() { # host port a running sandbox publishes for its sshd
+    "$PODMAN" port "$1" 2222/tcp 2>/dev/null | head -n1 | sed 's/.*://'
+}
+
+used_ports() {
+    labelled --format '{{.Ports}}' | grep -o ':[0-9]*->' | tr -d ':>-' || true
+}
+
+free_port() {
+    local used p
+    used=" $(used_ports | tr '\n' ' ') "
+    for ((p = PORT_MIN; p <= PORT_MAX; p++)); do
+        case "$used" in *" $p "*) continue ;; esac
+        echo "$p"; return 0
+    done
+    return 1
+}
+
+wait_for_sshd() {
+    [ -n "${SHELLOGUE_SANDBOX_NO_WAIT:-}" ] && return 0
+    for _ in $(seq 1 40); do
+        if (exec 3<>"/dev/tcp/$BIND/$1") 2>/dev/null; then return 0; fi
+        sleep 0.5
+    done
+    return 1
+}
+
+cmd_create() {
+    [ "${#ARGS[@]}" -eq 4 ] || fail "usage: create <user-id> <image-key> <base64 public key>"
+    local user="${ARGS[1]}" key="${ARGS[2]}" b64="${ARGS[3]}" pub name image port
+    [[ "$user" =~ $UUID_RE ]] || fail "bad user id"
+    [[ "$key" =~ $KEY_RE ]] || fail "bad image key"
+    image="${IMAGE[$key]:-}"
+    [ -n "$image" ] || fail "unknown image: $key"
+    [[ "$b64" =~ ^[A-Za-z0-9+/=]{1,400}$ ]] || fail "bad key encoding"
+    pub="$(printf '%s' "$b64" | base64 -d 2>/dev/null | tr -d '\r\n')" || fail "bad key encoding"
+    [[ "$pub" =~ $PUBKEY_RE ]] || fail "the key must be a plain ssh-ed25519 public key"
+    name="$(name_for "$user" "$key")"
+
+    exec 9>"$LOCK"
+    flock 9
+
+    if "$PODMAN" inspect --format '{{.State.Running}}' "$name" 2>/dev/null | grep -q '^true$'; then
+        port="$(port_of "$name")"
+        echo "state=reused"
+    else
+        "$PODMAN" rm -f "$name" >/dev/null 2>&1 || true
+        local count
+        count="$(labelled -q | wc -l)"
+        [ "$count" -lt "$MAX_CONTAINERS" ] || fail "Sandbox capacity reached. Please try again in a few minutes." 3
+        port="$(free_port)" || fail "no free sandbox port" 3
+        "$PODMAN" run -d --name "$name" \
+            --label shellogue.demo=true \
+            --label "shellogue.demo.user=$user" \
+            --label "shellogue.demo.image=$key" \
+            --label "shellogue.demo.created=$(date +%s)" \
+            --userns=auto:size=2048 \
+            --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --cap-add=SYS_CHROOT --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=AUDIT_WRITE \
+            --memory="$MEMORY" --memory-swap="$MEMORY" --cpus="$CPUS" --pids-limit="$PIDS" \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+            --tmpfs /home/demo:rw,nosuid,nodev,size=64m,mode=0755 \
+            --sysctl net.ipv4.ping_group_range="0 2047" \
+            -e "DEMO_PUBKEY=$pub" \
+            -p "$BIND:$port:2222" \
+            "$image" >/dev/null
+        echo "state=created"
+    fi
+    flock -u 9
+
+    wait_for_sshd "$port" || fail "the sandbox did not start in time" 4
+    echo "port=$port"
+    local hostkey
+    hostkey="$("$PODMAN" exec "$name" cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f1,2)"
+    echo "hostkey=$hostkey"
+}
+
+cmd_destroy() {
+    [ "${#ARGS[@]}" -eq 3 ] || fail "usage: destroy <user-id> <image-key>"
+    [[ "${ARGS[1]}" =~ $UUID_RE ]] || fail "bad user id"
+    [[ "${ARGS[2]}" =~ $KEY_RE ]] || fail "bad image key"
+    "$PODMAN" rm -f "$(name_for "${ARGS[1]}" "${ARGS[2]}")" >/dev/null 2>&1 || true
+    echo "ok"
+}
+
+cmd_list() {
+    [ "${#ARGS[@]}" -eq 1 ] || fail "usage: list"
+    labelled --format '{{.Names}} {{.Label "shellogue.demo.user"}} {{.Label "shellogue.demo.image"}} {{.Label "shellogue.demo.created"}}'
+}
+
+cmd_reap() {
+    [ "${#ARGS[@]}" -eq 1 ] || fail "usage: reap"
+    local now name created
+    now="$(date +%s)"
+    while read -r name created; do
+        [[ "$created" =~ ^[0-9]{10}$ ]] || continue
+        if [ $((now - created)) -gt "$MAX_LIFETIME_SECONDS" ]; then
+            "$PODMAN" rm -f "$name" >/dev/null 2>&1 || true
+            echo "removed $name"
+        fi
+    done < <(labelled --format '{{.Names}} {{.Label "shellogue.demo.created"}}')
+}
+
+case "$CMD" in
+    create)  cmd_create ;;
+    destroy) cmd_destroy ;;
+    list)    cmd_list ;;
+    reap)    cmd_reap ;;
+    *)       fail "unknown command" ;;
+esac

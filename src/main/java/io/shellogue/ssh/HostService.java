@@ -5,6 +5,9 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import io.shellogue.auth.AppUser;
+import io.shellogue.auth.AppUserRepository;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,22 +23,43 @@ public class HostService {
     private final HostAccessRepository access;
     private final HostAccountRepository accounts;
     private final ShellSessions sessions;
+    private final AppUserRepository users;
 
-    HostService(HostRepository hosts, HostAccessRepository access, HostAccountRepository accounts, ShellSessions sessions) {
+    HostService(HostRepository hosts, HostAccessRepository access, HostAccountRepository accounts, ShellSessions sessions,
+                AppUserRepository users) {
+        this.users = users;
         this.hosts = hosts;
         this.access = access;
         this.accounts = accounts;
         this.sessions = sessions;
     }
 
-    public List<Host> all() { return hosts.findAllByOrderByNameAsc(); }
-    public List<Host> accessibleTo(UUID userId) { return hosts.findAccessibleTo(userId); }
+    /** The hosts an administrator registered. Demo sandboxes are not listed: they belong to the demo service. */
+    public List<Host> all() { return hosts.findAllByKindOrderByNameAsc(Host.Kind.MANAGED); }
+    public List<Host> accessibleTo(UUID userId) {
+        return hosts.findAccessibleTo(userId).stream().filter(h -> allowedKind(userId, h.id())).toList();
+    }
     public Optional<Host> find(UUID id) { return hosts.findById(id); }
     public Optional<Host> findByName(String name) { return hosts.findByNameIgnoreCase(name); }
-    public boolean canUse(UUID userId, UUID hostId) { return access.existsById_HostIdAndId_UserId(hostId, userId); }
-    public boolean canUse(UUID userId, UUID hostId, String account) { return access.existsById_HostIdAndId_UserIdAndId_Account(hostId, userId, account); }
+    public boolean canUse(UUID userId, UUID hostId) {
+        return access.existsById_HostIdAndId_UserId(hostId, userId) && allowedKind(userId, hostId);
+    }
+    public boolean canUse(UUID userId, UUID hostId, String account) {
+        return access.existsById_HostIdAndId_UserIdAndId_Account(hostId, userId, account) && allowedKind(userId, hostId);
+    }
+    /** A demo user may only use demo sandboxes, whatever grants exist. */
+    private boolean allowedKind(UUID userId, UUID hostId) {
+        return users.findById(userId).map(u -> !u.demo() || hosts.findById(hostId).map(Host::isDemo).orElse(false)).orElse(false);
+    }
+    /** Demo sandboxes are looked after by the demo service only; the administrator paths refuse to touch them. */
+    private Host managed(UUID hostId) {
+        Host h = hosts.findById(hostId).orElseThrow();
+        if (h.isDemo()) throw new IllegalArgumentException("Demo sandboxes are managed by the demo service, not by hand.");
+        return h;
+    }
     /** The accounts on this host this user may connect as. */
     public List<String> accountsFor(UUID userId, UUID hostId) {
+        if (!allowedKind(userId, hostId)) return List.of();
         return access.findAllById_HostIdAndId_UserId(hostId, userId).stream().map(a -> a.id().account()).sorted().toList();
     }
     /** Every grant on a host: who may connect as which account. */
@@ -74,7 +98,7 @@ public class HostService {
     public void setManagementAccount(UUID hostId, String account) {
         account = blankToNull(account);
         if (account != null) validateAccount(account);
-        Host h = hosts.findById(hostId).orElseThrow();
+        Host h = managed(hostId);
         h.manageWith(account);
         hosts.save(h);
     }
@@ -82,6 +106,7 @@ public class HostService {
     /** Allows users to be granted this account on the host. */
     @Transactional
     public void addAccount(UUID hostId, String account) {
+        managed(hostId);
         account = account == null ? "" : account.strip();
         validateAccount(account);
         if (!accounts.existsById(new HostAccount.Key(hostId, account))) accounts.save(new HostAccount(hostId, account));
@@ -90,12 +115,15 @@ public class HostService {
     /** Removing an account removes every grant for it and ends the shells that use it. */
     @Transactional
     public void removeAccount(UUID hostId, String account) {
+        managed(hostId);
         accounts.deleteById(new HostAccount.Key(hostId, account));
         sessions.closeAccount(hostId, account);
     }
 
     @Transactional
     public void grant(UUID hostId, UUID userId, String account) {
+        managed(hostId);
+        if (users.findById(userId).map(AppUser::demo).orElse(false)) throw new IllegalArgumentException("A demo user can only use demo sandboxes.");
         if (!accounts.existsById(new HostAccount.Key(hostId, account))) throw new IllegalArgumentException("That account is not on this host's list of allowed accounts.");
         if (!access.existsById_HostIdAndId_UserIdAndId_Account(hostId, userId, account)) access.save(new HostAccess(hostId, userId, account));
     }
@@ -103,6 +131,7 @@ public class HostService {
     /** Removing access ends the user's live shells as that account straight away. */
     @Transactional
     public void revoke(UUID hostId, UUID userId, String account) {
+        managed(hostId);
         access.deleteById(new HostAccess.Key(hostId, userId, account));
         sessions.closeFor(userId, hostId, account);
     }
@@ -110,7 +139,7 @@ public class HostService {
     /** An administrator explicitly accepts a new host key. */
     @Transactional
     public void repin(UUID hostId, String key, String fingerprint) {
-        Host h = hosts.findById(hostId).orElseThrow();
+        Host h = managed(hostId);
         h.pin(key, fingerprint);
         hosts.save(h);
         sessions.closeAllFor(hostId);
@@ -118,7 +147,37 @@ public class HostService {
 
     @Transactional
     public void delete(UUID hostId) {
+        managed(hostId);
         sessions.closeAllFor(hostId);
         hosts.deleteById(hostId);
+    }
+
+    // ---- Used by the demo sandbox service only. The approval bypass lives here, on a DEMO host, and nowhere else. ----
+
+    /** The sandbox host for this name, created on first use. The caller sets its address and key before it is used. */
+    @Transactional
+    Host demoHost(String name, String hostname) {
+        return hosts.findByNameIgnoreCase(name).map(h -> {
+            if (!h.isDemo()) throw new IllegalStateException("a managed host already has the name " + name);
+            return h;
+        }).orElseGet(() -> hosts.save(Host.demo(name, hostname, 22, "pending", "pending")));
+    }
+
+    @Transactional
+    void relocateDemo(UUID hostId, int port, String key, String fingerprint) {
+        Host h = hosts.findById(hostId).filter(Host::isDemo).orElseThrow();
+        boolean changed = h.port() != port || !h.hostKey().equals(key);
+        h.relocate(port, key, fingerprint);
+        hosts.save(h);
+        if (changed) sessions.closeAllFor(hostId);
+    }
+
+    /** A demo user is granted the one allowed account on their own sandbox without anyone approving it. */
+    @Transactional
+    void grantDemo(UUID hostId, UUID userId, String account) {
+        Host h = hosts.findById(hostId).filter(Host::isDemo).orElseThrow();
+        if (!users.findById(userId).map(AppUser::demo).orElse(false)) throw new IllegalArgumentException("Only demo users get demo sandboxes.");
+        if (!accounts.existsById(new HostAccount.Key(h.id(), account))) accounts.save(new HostAccount(h.id(), account));
+        if (!access.existsById_HostIdAndId_UserIdAndId_Account(h.id(), userId, account)) access.save(new HostAccess(h.id(), userId, account));
     }
 }

@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
@@ -20,6 +22,10 @@ public class Host {
     @Column(name = "host_key", nullable = false) private String hostKey;
     @Column(name = "host_key_fingerprint", nullable = false) private String hostKeyFingerprint;
     @Column(name = "created_at", nullable = false) private Instant createdAt = Instant.now();
+    @Enumerated(EnumType.STRING) @Column(nullable = false) private Kind kind = Kind.MANAGED;
+
+    /** Who registered the host. Approval logic branches on this and nothing else (ADR 0007). */
+    public enum Kind { MANAGED, DEMO }
 
     protected Host() { }
 
@@ -33,7 +39,22 @@ public class Host {
         this.hostKeyFingerprint = fingerprint;
     }
 
+    /** A sandbox host. Only the demo sandbox service creates these; the add-host paths always make MANAGED hosts. */
+    static Host demo(String name, String hostname, int port, String hostKey, String fingerprint) {
+        Host h = new Host(name, hostname, port, null, hostKey, fingerprint);
+        h.kind = Kind.DEMO;
+        return h;
+    }
+
     public UUID id() { return id; }
+    public Kind kind() { return kind; }
+    public boolean isDemo() { return kind == Kind.DEMO; }
+    /** A recreated sandbox listens on a new port with a new host key. */
+    void relocate(int port, String key, String fingerprint) {
+        this.port = port;
+        this.hostKey = key;
+        this.hostKeyFingerprint = fingerprint;
+    }
     public String name() { return name; }
     public String hostname() { return hostname; }
     public int port() { return port; }
