@@ -14,9 +14,11 @@ Shellogue is fully functional without an AI provider, an API key or any external
 
 *A real conversation: `df -hl` drawn as a chart, `cat README.md` shown as a document, and `/man df` open beside the chat. The raw output is always one click away.*
 
-> **Status: early development.** What exists today is the account system, host inventory with pinned keys, real persistent SSH shells, and a UI that falls back to simulated data when you have no hosts. There is no signer, approval flow, monitoring on live hosts or AI yet. See [What works today](#what-works-today).
+> **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, live monitoring and dashboards, and the AI assistant. The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
 >
-> The interface screenshots below are of the running application, connected over SSH to a real host. The dashboard and AI approval images, and the diagrams, are still design mock-ups of features that are not built yet, and are labelled as such.
+> The interface screenshots below are of the running application, connected over SSH to a real host. The dashboard and AI approval images, and the diagrams, are design mock-ups of features that are not built yet, and are labelled as such.
+
+**Contents:** [How it works](#how-it-works) · [Security model](#security-model) · [What works today](#what-works-today) · [Roadmap](#roadmap) · [Running locally](#running-locally) · [Configuration](#configuration) · [Documentation](#documentation)
 
 ![A df -h response drawn as capacity bars for each mount point, with hosts and conversations in the sidebar](docs/images/ui-disk-utilisation.png)
 
@@ -116,14 +118,7 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 
 ![Flow from SSH command output through the raw store, format detection and adapters to a typed dataset, then tables, charts and trees, or a raw text block](docs/images/diagram-visualisation-pipeline.png)
 
-| Command | Renderer |
-| --- | --- |
-| `df -h` | Capacity bars and table |
-| `free -m` | Memory breakdown |
-| `lsblk -J` | Device tree |
-| `ps` | Sortable table and bar chart |
-| `cat` / `bat` / `head` on `.md`, `.json`, `.csv`, `.tsv` | Document, tree, sortable table |
-| `du`, `ss`, `vmstat`, `journalctl -o json`, `docker stats`, `git diff` | Planned |
+Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`, `journalctl -o json` and `git diff`.
 
 ### Slash commands
 
@@ -210,6 +205,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Sign-in throttling.** Failed sign-ins are counted per account (by the account the name or email resolves to, and unknown names count the same) and per address. After five failures in 15 minutes the account refuses sign-in, even with the right password, until they age out.
 - **Forgot password.** `/forgot` emails a single-use link, valid for 15 minutes, that either signs you in or lets you choose a new password. The answer is the same whether or not the account exists, requests are rate limited, and the link's host is taken from the browser only if it is in `SHELLOGUE_ALLOWED_ORIGINS`. A sign-in link also clears a lock-out. It needs SMTP configured and an email address on the account.
 - **Files as documents.** With visualisation on, `cat`, `bat` or `head` on a markdown, JSON, CSV or TSV file shows a rendered document, tree or table; `/render md|json|csv|tsv` does it for any output.
+- **Terminal mode.** `/terminal` opens a real PTY on its own SSH connection for `vim`, `htop` and the like, and offers it when a command needs one ([ADR 0008](docs/adr/0008-terminal.md)).
 - **Manual pages.** `/man` and `/info` show the host's manual pages and Info nodes beside the conversation, with cross-references as links.
 - **Command history.** Up and Down in the command box walk the commands you sent in this tab.
 - **Demo sandboxes (off by default).** A user flagged as a *demo user* can click "Debian 13" or "Ubuntu 24.04" and get a throwaway machine as their only host, with no administrator involved, and can use nothing else. It is an ordinary SSH target using the normal key, host and shell code. The containers run as rootless Podman on a dedicated virtual machine with no network access, and Shellogue reaches that VM only through one restricted SSH command, so the web app holds no container runtime credential. Idle sandboxes are removed. With `SHELLOGUE_DEMO_SIGNUP=true` anyone can ask for a demo with just an email address: they open the emailed link, get a demo account that lasts 24 hours, and everything is thrown away afterwards. See [Running a demo](docs/running-a-demo.md), [the specification](docs/demo-sandboxes.md) and [ADR 0007](docs/adr/0007-demo-sandboxes.md).
@@ -217,9 +213,20 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
 - **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
 
-Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept), `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
+Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept, so reloading the page loses output), `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
 
 **Known issue.** Changing `SHELLOGUE_SECRET` makes every stored per-user SSH key unreadable, and the failure looks like "The host refused the key for ... The public key may not be installed". It should say the secret changed, or the application should refuse to start with a clear message. Until it is fixed, keep the secret stable; after a change, each user's new public key has to be installed on their hosts again.
+
+## Roadmap
+
+The full staged plan, with exit gates and open questions, is [docs/plan.md](docs/plan.md). The build did not follow its order: the interface came first, then real shells, with temporary arrangements standing in for the signer and passkeys. The next steps, in order:
+
+1. Make a changed `SHELLOGUE_SECRET` fail with a clear message (the known issue above).
+2. Passkeys and a local-CLI admin bootstrap, so the temporary default `admin` can go.
+3. Persisted output blocks and execution timeouts, so a reload keeps the conversation.
+4. The separate signer and the request-and-approval flow.
+5. Real `/watch`, persistent dashboards and SFTP, then multi-host operations.
+6. The optional AI assistant, last, because it uses everything above.
 
 ## Running locally
 
@@ -285,17 +292,30 @@ The concept's component layout. The input router sends commands to the SSH sessi
 
 ![Component diagram: browser UI, authenticated gateway, input router, slash command registry, monitoring scheduler, optional AI orchestrator, tool authorisation, SSH session manager, credential service, stores, parsing and visualisation engine, remote hosts](docs/images/diagram-architecture.png)
 
+## Documentation
+
+| Document | What it covers |
+| --- | --- |
+| [docs/plan.md](docs/plan.md) | The staged build plan, current progress and open questions |
+| [docs/threat-model.md](docs/threat-model.md) | Trust boundaries and what a compromise can reach |
+| [docs/adr](docs/adr) | Architecture decisions: stack, credentials, signer, audit log, demo sandboxes, terminal |
+| [docs/visualisation-recipes.md](docs/visualisation-recipes.md) | Writing a recipe, with a worked `ss` example |
+| [docs/running-a-demo.md](docs/running-a-demo.md), [docs/demo-sandboxes.md](docs/demo-sandboxes.md) | Setting up and specifying demo sandboxes |
+
 ## Repository layout
 
 ```
-src/main/java/io/shellogue/        Spring Boot application, version endpoint
-src/main/java/io/shellogue/auth/   accounts, sign-in, first-login flow, user administration
-src/main/java/io/shellogue/ssh/    hosts, pinned keys, egress policy, SSH shells, WebSocket
-src/main/resources/static/         the UI (no build step)
-src/main/resources/templates/      sign-in, account and user pages
-src/main/resources/db/migration/   Flyway migrations
-harness/                           SSH test target
-docs/                              threat model and architecture decision records
+src/main/java/io/shellogue/         Spring Boot application, version endpoint
+src/main/java/io/shellogue/auth/    accounts, sign-in, audit log, user administration, demo signup
+src/main/java/io/shellogue/ssh/     hosts, pinned keys, egress policy, shells, terminal, /man, demo sandboxes
+src/main/java/io/shellogue/visual/  recipe interpreter, markdown parsing, output sanitising
+src/main/resources/visualisers/     built-in recipes (JSON)
+src/main/resources/static/          the UI (no build step)
+src/main/resources/templates/       sign-in, account and admin pages
+src/main/resources/db/migration/    Flyway migrations
+harness/                            SSH test target
+demo-vm/, demo-images/              sandbox VM and container images for demos
+docs/                               plan, threat model, ADRs and guides
 ```
 
 ## Stack
