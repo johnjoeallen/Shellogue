@@ -16,7 +16,7 @@ Shellogue is fully functional without an AI provider, an API key or any external
 
 > **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, live monitoring and dashboards, and the AI assistant. The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
 >
-> The interface screenshots below are of the running application, connected over SSH to a real host. The dashboard and AI approval images, and the diagrams, are design mock-ups of features that are not built yet, and are labelled as such.
+> The interface screenshots below are of the running application, connected over SSH to a real host. The AI approval images and the diagrams are design mock-ups of features that are not built yet, and are labelled as such.
 
 **Contents:** [How it works](#how-it-works) · [Security model](#security-model) · [What works today](#what-works-today) · [Roadmap](#roadmap) · [Running locally](#running-locally) · [Configuration](#configuration) · [Documentation](#documentation)
 
@@ -172,9 +172,7 @@ Nothing is re-run for you. **The audit log records that a terminal was opened an
 
 `/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Each visual panel has copy, export, pin and "make live" buttons. The live button is in place but does nothing yet: it is planned to re-run the panel's command on a timer and redraw it. Until then a pinned panel keeps the output it was pinned with. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
 
-![Design mock-up, not yet built: a pinned dashboard with four host cards and a CPU history line chart](docs/images/ui-dashboard.png)
-
-*Design mock-up. Dashboards are not built yet.*
+The pin works today: the pin icon on a panel (or `/pin`) adds it to the **Dashboard** page in the sidebar, and pinning again removes it. A dashboard here is not a fleet monitor. It is a page of the panels you pinned from your own commands, for example the `df -h` chart from one host next to a `free` ring from another. Two things are still missing: pins live in the page, so reloading it loses them, and a pinned panel does not refresh. The live button is meant to fix the second by re-running the panel's command.
 
 ### Optional AI
 
