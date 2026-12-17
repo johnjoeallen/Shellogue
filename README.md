@@ -170,7 +170,7 @@ Nothing is re-run for you. **The audit log records that a terminal was opened an
 
 ### Monitoring and dashboards
 
-`/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
+`/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Each visual panel has copy, export, pin and "make live" buttons. The live button is in place but does nothing yet: it is planned to re-run the panel's command on a timer and redraw it. Until then a pinned panel keeps the output it was pinned with. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
 
 ![Design mock-up, not yet built: a pinned dashboard with four host cards and a CPU history line chart](docs/images/ui-dashboard.png)
 
