@@ -280,6 +280,43 @@ class ShellTests {
     }
 
     @Test
+    @Order(14)
+    void theSetupScriptEnablesANewManagementAccountOnceAndSafelyAgain() throws Exception {
+        var admin = accounts.createUser("setup-admin", "setup@example.com", true).user();
+        String key = connector.adminPublicKey(admin.id());
+        String script = ManagementSetupScript.render("harness", "fleet-ops", key, "setup-admin");
+        target.copyFileToContainer(org.testcontainers.images.builder.Transferable.of(script), "/tmp/enable.sh");
+
+        var first = target.execInContainer("sh", "/tmp/enable.sh");
+        assertThat(first.getExitCode()).as(first.getStderr()).isZero();
+        assertThat(first.getStdout()).contains("created account fleet-ops");
+        assertThat(sh("cat /etc/sudoers.d/shellogue-fleet-ops")).contains("fleet-ops ALL=(root) NOPASSWD: /usr/local/sbin/shellogue-authkeys *");
+        assertThat(sh("stat -c '%U %a' /usr/local/sbin/shellogue-authkeys")).contains("root 755");
+        assertThat(sh("stat -c '%a' /etc/sudoers.d/shellogue-fleet-ops")).contains("440");
+
+        // A second run keeps the account, leaves a hand-written key alone and does not duplicate the administrator's.
+        sh("echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHandWrittenKeyNotReal0000000000000000 mine' >> /home/fleet-ops/.ssh/authorized_keys");
+        var second = target.execInContainer("sh", "/tmp/enable.sh");
+        assertThat(second.getExitCode()).as(second.getStderr()).isZero();
+        assertThat(second.getStdout()).contains("account fleet-ops exists").doesNotContain("created account");
+        String keys = sh("cat /home/fleet-ops/.ssh/authorized_keys");
+        assertThat(keys.lines().filter(l -> l.endsWith(" shellogue-admin:setup-admin"))).hasSize(1);
+        assertThat(keys).contains(" mine");
+
+        // The account it enabled really is usable as a management account.
+        hosts.setManagementAccount(host.id(), "fleet-ops");
+        assertThat(provisioner.apply(hosts.find(host.id()).orElseThrow(), admin.id()))
+                .filteredOn(r -> r.account().equals("tester")).hasSize(1).allMatch(AccessProvisioner.Result::ok);
+
+        // It refuses to turn an existing system account into a management account.
+        target.copyFileToContainer(org.testcontainers.images.builder.Transferable.of(
+                ManagementSetupScript.render("harness", "daemon", key, "setup-admin")), "/tmp/sys.sh");
+        var sys = target.execInContainer("sh", "/tmp/sys.sh");
+        assertThat(sys.getExitCode()).isNotZero();
+        assertThat(sys.getStderr()).contains("system account");
+    }
+
+    @Test
     @Order(13)
     void usersOnlySeeAndOpenTheAccountsTheyWereGranted() {
         hosts.addAccount(host.id(), "deploy");

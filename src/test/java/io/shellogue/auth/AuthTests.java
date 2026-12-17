@@ -190,4 +190,20 @@ class AuthTests {
         new BootstrapService(users, encoder, "admin", "", "admin", true, false).run(null);
         assertThat(users.findByUsernameIgnoreCase("ordinary").orElseThrow().passwordHash()).isEqualTo(hash);
     }
+
+    @Test
+    @Order(8)
+    void aRestartNeverReplacesAnExistingAdminAccount() {
+        // After the reset test the admin holds the initial password and is unclaimed, the case most tempting to "renew".
+        var before = users.findByUsernameIgnoreCase("admin").orElseThrow();
+        long count = users.count();
+
+        new BootstrapService(users, encoder, "admin", "", "a-different-initial-password", true, false).run(null);
+
+        var after = users.findByUsernameIgnoreCase("admin").orElseThrow();
+        assertThat(after.id()).isEqualTo(before.id());
+        assertThat(after.passwordHash()).as("password untouched").isEqualTo(before.passwordHash());
+        assertThat(after.email()).isEqualTo(before.email());
+        assertThat(users.count()).isEqualTo(count);
+    }
 }

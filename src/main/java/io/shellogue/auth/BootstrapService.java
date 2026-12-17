@@ -18,8 +18,9 @@ import org.springframework.stereotype.Component;
  * password: read from {@code shellogue.bootstrap.admin-password-file} if that is set, otherwise
  * {@code shellogue.bootstrap.admin-initial-password}, which is {@code admin} unless overridden. The account
  * has no email address and must set one, and a new password that meets the password policy, at its first
- * login, so the initial password can never be kept. Until then it is re-announced every 30 seconds and
- * reset on each restart. A well-known initial password makes an exposed deployment open to the first
+ * login, so the initial password can never be kept. Until then it is re-announced every 30 seconds. It is
+ * created only when there are no accounts at all: an existing account, this one included, is never replaced,
+ * renewed or reset by a restart (only the explicit {@code reset-admin} recovery setting does that). A well-known initial password makes an exposed deployment open to the first
  * visitor, so this is for development only.
  *
  * <p>TEMPORARY, for development. The plan's rule is that the first admin is created only through a local
@@ -67,12 +68,8 @@ public class BootstrapService implements ApplicationRunner {
             resetAdminAccount();
         } else if (count == 0) {
             create();
-        } else if (count == 1) {
-            // Still the untouched bootstrap account (never logged in and changed its password): renew the one-time password.
-            users.findByUsernameIgnoreCase(username)
-                    .filter(u -> u.mustChangePassword() && u.passwordChangedAt() == null && u.email() == null)
-                    .ifPresent(this::renew);
         }
+        // Otherwise accounts exist: an existing account, the default admin included, is never replaced or changed here.
         announce();
     }
 
@@ -113,12 +110,6 @@ public class BootstrapService implements ApplicationRunner {
         users.save(u);
         log.warn("RESET: the password of '{}' was reset to the initial password and must be changed at next login. "
                 + "Remove SHELLOGUE_RESET_ADMIN now, or every restart will reset it again.", username);
-    }
-
-    private void renew(AppUser u) {
-        oneTimePassword = choosePassword();
-        u.setTemporaryPassword(encoder.encode(oneTimePassword));
-        users.save(u);
     }
 
     /** Re-announce while the bootstrap account is still unclaimed. */

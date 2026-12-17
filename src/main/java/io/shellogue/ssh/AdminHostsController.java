@@ -186,6 +186,17 @@ public class AdminHostsController {
         }
     }
 
+    /** The one-off setup script for this host's management account, carrying the signed-in administrator's public key. */
+    @GetMapping(value = "/admin/hosts/{id}/enable-management.sh", produces = MediaType.TEXT_PLAIN_VALUE)
+    ResponseEntity<byte[]> enableManagementScript(@PathVariable UUID id, Principal p) throws java.io.IOException {
+        Host h = hosts.find(id).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND));
+        if (h.managementAccount() == null) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "This host has no management account.");
+        String script = ManagementSetupScript.render(h.name(), h.managementAccount(), connector.adminPublicKey(admin(p).id()), p.getName());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + ManagementSetupScript.fileName(h.name()) + "\"")
+                .body(script.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     /** The helper script an operator installs on the target host. */
     @GetMapping(value = "/admin/provisioner/shellogue-authkeys", produces = MediaType.TEXT_PLAIN_VALUE)
     ResponseEntity<byte[]> helperScript() throws java.io.IOException {

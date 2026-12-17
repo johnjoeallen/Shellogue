@@ -18,6 +18,11 @@ standard input. The sudoers rule names only that script. The script replaces jus
 line that is not a plain ed25519 key (so no `command=` or `from=` options). Keys are installed again after
 every grant or removal, so removing access also removes the key from the target.
 
+The host page offers a generated setup script (`/admin/hosts/{id}/enable-management.sh`) that an operator reads and runs
+once as root on the target. It creates the management account only if absent (and refuses an existing system account),
+installs the helper, writes the single sudoers rule, and authorises the downloading administrator's public key under a
+`shellogue-admin:<user>` tag. Every value in it is validated before it is generated, and it is safe to run again.
+
 What this does not give you, and the plan requires: a compromised web app can use every stored key (it
 holds the secret), there is no request and approval flow, and the administrator's key is a standing credential for the management account. Removing a
 user's access ends their live shells and stops new ones; the key is removed from the target too when the host has a management account, and stays there otherwise.

@@ -16,6 +16,8 @@ deployment unclaimed.
 
 This is a development convenience, not the Stage 1 design. The Stage 1 rule still applies and replaces it.
 
+- It is created only when there are no accounts at all. An existing account, the default admin included, is never
+  replaced, renewed or reset by a restart.
 - Switch it off with `SHELLOGUE_DEFAULT_ADMIN=false` (`shellogue.bootstrap.default-admin`).
 - Remove `BootstrapService` and the `/admin/users` first-admin path when the local CLI lands, and reset any
   development database.
