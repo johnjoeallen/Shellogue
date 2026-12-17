@@ -10,6 +10,10 @@ A self-hosted, browser-based SSH workspace that presents shell sessions as conve
 
 Shellogue is fully functional without an AI provider, an API key or any external AI service. Remote hosts need only standard SSH access; no agent is installed on them.
 
+![Shellogue showing three things at once: a bar chart of disk usage from df -hl, a README rendered as a formatted document, and the df manual page in a panel on the right](docs/images/ui-overview.png)
+
+*A real conversation: `df -hl` drawn as a chart, `cat README.md` shown as a document, and `/man df` open beside the chat. The raw output is always one click away.*
+
 > **Status: early development.** What exists today is the account system, host inventory with pinned keys, real persistent SSH shells, and a UI that falls back to simulated data when you have no hosts. There is no signer, approval flow, monitoring on live hosts or AI yet. See [What works today](#what-works-today).
 >
 > The interface screenshots below are of the running application, connected over SSH to a real host. The dashboard and AI approval images, and the diagrams, are still design mock-ups of features that are not built yet, and are labelled as such.
