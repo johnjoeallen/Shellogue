@@ -25,9 +25,11 @@ import tools.jackson.databind.json.JsonMapper;
  * The browser's channel to one interactive terminal. Messages from the browser: open (a new terminal), attach (one that
  * is already running), in, resize and close. Messages to it: opened, out, closed, detached, error.
  *
- * <p>A terminal outlives its socket: reloading the page or losing the connection only detaches, and the page attaches
- * again to see recent output and carry on. A terminal ends when it is closed, when the conversation is blocked or
- * revoked, when the session idles out, or when nobody has been attached to it for too long (see {@link TerminalLimits}).
+ * <p>A terminal belongs to the user's {@link Workspace} on a host account, not to the chat it was opened from, and it
+ * outlives its socket: reloading the page or losing the connection only detaches, and the page attaches again to see
+ * recent output and carry on. A terminal ends when it is closed, when its program exits, when access to the host is
+ * blocked or revoked, when nobody has typed in it for 30 minutes, or when nobody has been attached to it for too long
+ * (see {@link WorkspaceLimits}).
  *
  * <p>Access is checked on every message through {@link ShellSessions#forUser}, so a user who loses the host loses every
  * terminal at once. Keystrokes and screen contents are never recorded; opening, attaching and closing are.
@@ -117,25 +119,27 @@ public class TerminalSocketHandler extends TextWebSocketHandler {
                 String target = s.account() + "@" + s.host().name();
                 TerminalSession t;
                 String start = "";
+                Workspace w = sessions.workspace(s);
                 if (type.equals("attach")) {
-                    t = s.terminal(m.path("id").asString(""));
+                    t = w.terminal(m.path("id").asString(""));
                     if (t == null) throw new IllegalStateException("That terminal has ended.");
                     audit.recordQuietly(user, "terminal.attach", target, "terminal " + t.number(), ip);
                 } else {
-                    TerminalLimits limits = sessions.limits();
+                    WorkspaceLimits limits = sessions.limits();
                     boolean demo = sessions.isDemoUser(s.userId());
-                    int perConversation = demo ? Math.min(limits.perConversation(), limits.perUser(true)) : limits.perConversation();
-                    if (s.terminalCount() >= perConversation) {
-                        throw new IllegalStateException("This conversation already has " + perConversation + " terminals open. Close one first.");
+                    int perHost = limits.terminalsPerHostAccount(demo);
+                    if (w.terminalCount() >= perHost) {
+                        throw new IllegalStateException("There are already " + perHost + " terminals open on " + target + ". Close one first.");
                     }
-                    if (sessions.terminalsOpen(s.userId()) >= limits.perUser(demo)) {
+                    if (sessions.terminalsOpen(s.userId()) >= limits.terminalsPerUser(demo)) {
                         throw new IllegalStateException("Too many terminals are open. Close one first.");
                     }
                     start = m.path("command").asString("");
                     if (start.length() > ShellSession.MAX_COMMAND_BYTES) throw new IllegalArgumentException("The command is too long.");
                     // Written before the terminal opens: if the audit log cannot be written, there is no terminal.
                     audit.record(user, "terminal.open", target, start.isEmpty() ? "" : "started with: " + start, ip);
-                    t = s.openTerminal(cols, rows, reason ->
+                    // Started where the chat it was opened from is.
+                    t = w.openTerminal(cols, rows, s.cwd(), reason ->
                             // Recorded before the page is told, so what it sees is never ahead of the log.
                             audit.recordQuietly(user, "terminal.close", target, reason, ip));
                 }
@@ -147,7 +151,11 @@ public class TerminalSocketHandler extends TextWebSocketHandler {
                 t.attach(listener); // replays recent output first when this is a reattach
                 try {
                     if (type.equals("attach")) t.nudge(cols, rows); // a full-screen program redraws itself
-                    else if (!start.isBlank()) t.write((start.strip() + "\n").getBytes(StandardCharsets.UTF_8));
+                    else if (!start.isBlank()) {
+                        // A terminal opened for one program closes itself when the program ends well (see TerminalAutoExit).
+                        String line = m.path("autoExit").asBoolean(false) ? TerminalAutoExit.wrap(start) : start.strip();
+                        t.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                    }
                 } catch (IOException e) {
                     throw new SshFailure(SshFailure.Kind.UNREACHABLE, "The terminal closed straight away.", e);
                 }
@@ -156,7 +164,7 @@ public class TerminalSocketHandler extends TextWebSocketHandler {
                 TerminalSession t = (TerminalSession) raw.getAttributes().get("terminal");
                 if (t == null || !t.isOpen()) throw new IllegalStateException("No terminal is open.");
                 byte[] data = m.path("data").asString("").getBytes(StandardCharsets.UTF_8);
-                s.touch();
+                sessions.workspace(s).touch();
                 try { t.write(data); } catch (IOException e) { detach(raw); }
             }
             case "resize" -> {
@@ -168,7 +176,7 @@ public class TerminalSocketHandler extends TextWebSocketHandler {
                 TerminalSession t = (TerminalSession) raw.getAttributes().get("terminal");
                 // An explicit close, unlike a lost connection, ends the program. The page is still attached while it
                 // ends, so it hears "closed".
-                if (t != null) s.closeTerminal(t.id());
+                if (t != null) sessions.workspace(s).closeTerminal(t.id());
                 detach(raw);
             }
             default -> send(out, Map.of("t", "error", "message", "Unknown message."));
@@ -189,7 +197,7 @@ public class TerminalSocketHandler extends TextWebSocketHandler {
             @Override public void output(byte[] data) {
                 send(out, Map.of("t", "out", "data", Base64.getEncoder().encodeToString(data)));
             }
-            @Override public void closed(String reason) { send(out, Map.of("t", "closed", "reason", reason)); }
+            @Override public void closed(String reason, boolean exited) { send(out, Map.of("t", "closed", "reason", reason, "exited", exited)); }
             @Override public void detached(String reason) { send(out, Map.of("t", "detached", "reason", reason)); }
         };
     }

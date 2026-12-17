@@ -327,7 +327,7 @@ class ShellTests {
         assertThat(hosts.accountsFor(alice.id(), host.id())).containsExactly("tester");
         assertThat(api.hosts(asAlice)).singleElement().satisfies(h -> assertThat(h.get("accounts")).isEqualTo(java.util.List.of("tester")));
 
-        assertThat(api.create(asAlice, new ShellApiController.NewConversation("harness", "tester", "ok")).get("account")).isEqualTo("tester");
+        assertThat(api.create(asAlice, new ShellApiController.NewConversation("harness", "tester", "ok")).getBody().get("account")).isEqualTo("tester");
         assertThatThrownBy(() -> api.create(asAlice, new ShellApiController.NewConversation("harness", "deploy", "no")))
                 .as("an allowed account that alice was not granted").hasMessageContaining("no access");
         assertThatThrownBy(() -> api.create(asAlice, new ShellApiController.NewConversation("harness", "root", "no")))

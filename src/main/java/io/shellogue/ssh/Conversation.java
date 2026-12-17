@@ -32,4 +32,7 @@ public class Conversation {
     public UUID hostId() { return hostId; }
     public String account() { return account; }
     public String title() { return title; }
+
+    /** Gives the chat a new name; the caller has already checked it (see {@link ShellApiController}). */
+    public void rename(String newTitle) { this.title = newTitle; }
 }

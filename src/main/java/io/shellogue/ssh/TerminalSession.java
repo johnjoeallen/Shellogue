@@ -30,8 +30,8 @@ public final class TerminalSession {
     /** Receives the terminal's output and its end. Called from SSH I/O threads. */
     public interface Listener {
         void output(byte[] data);
-        /** The terminal ended. */
-        void closed(String reason);
+        /** The terminal ended. {@code exited} is true when its shell exited on its own (a program that ran to the end and quit). */
+        void closed(String reason, boolean exited);
         /** Another page attached to this terminal; this one no longer receives anything. */
         void detached(String reason);
     }
@@ -52,6 +52,7 @@ public final class TerminalSession {
     private Instant detachedSince = Instant.now();
     private volatile OutputStream stdin; // available only once the channel is open
     private volatile boolean closed;
+    private volatile String name; // what the user called this tab, or null
 
     private TerminalSession(String id, int number, ClientSession session, ChannelShell channel, Consumer<String> onEnd) {
         this.id = id;
@@ -80,7 +81,7 @@ public final class TerminalSession {
             ch.setErr(t.new Sink());
             ch.open().verify(10, TimeUnit.SECONDS);
             t.stdin = ch.getInvertedIn();
-            ch.addCloseFutureListener(f -> t.end("The shell exited."));
+            ch.addCloseFutureListener(f -> t.end("The shell exited.", true));
             if (cwd != null && !cwd.isBlank()) {
                 // Start where the conversation is. Quoted so the directory name is only ever a word.
                 t.write(("cd -- '" + cwd.replace("'", "'\\''") + "' 2>/dev/null && clear\n").getBytes(StandardCharsets.UTF_8));
@@ -100,6 +101,17 @@ public final class TerminalSession {
 
     public Instant openedAt() { return openedAt; }
 
+    /** What the user called this terminal's tab, or null. */
+    public String name() { return name; }
+
+    /** Plain text, one line; anything else is refused. A blank name clears it. */
+    public void rename(String newName) {
+        String n = newName == null ? "" : newName.strip();
+        if (n.length() > Workspace.MAX_NAME) throw new IllegalArgumentException("A name can be at most " + Workspace.MAX_NAME + " characters.");
+        if (n.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("A name is one line of plain text.");
+        this.name = n.isEmpty() ? null : n;
+    }
+
     public boolean isOpen() { return !closed && channel.isOpen(); }
 
     /**
@@ -109,7 +121,7 @@ public final class TerminalSession {
     public void attach(Listener listener) {
         Listener replaced;
         synchronized (lock) {
-            if (closed) { listener.closed("The terminal has ended."); return; }
+            if (closed) { listener.closed("The terminal has ended.", false); return; }
             replaced = attached;
             attached = listener;
             detachedSince = null;
@@ -152,9 +164,9 @@ public final class TerminalSession {
         resize(cols, r);
     }
 
-    public void close() { end("The terminal was closed."); }
+    public void close() { end("The terminal was closed.", false); }
 
-    private void end(String reason) {
+    private void end(String reason, boolean exited) {
         Listener l;
         synchronized (lock) {
             if (closed) return;
@@ -165,7 +177,7 @@ public final class TerminalSession {
         try { channel.close(true); } catch (RuntimeException ignored) { }
         try { session.close(true); } catch (RuntimeException ignored) { }
         try { onEnd.accept(reason); } catch (RuntimeException ignored) { } // recorded before the page is told
-        if (l != null) l.closed(reason);
+        if (l != null) l.closed(reason, exited);
     }
 
     private final class Sink extends OutputStream {

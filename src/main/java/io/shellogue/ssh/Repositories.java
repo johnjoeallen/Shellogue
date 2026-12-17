@@ -34,6 +34,9 @@ interface UserHostKeyRepository extends JpaRepository<UserHostKey, UserHostKey.K
 
 interface ConversationRepository extends JpaRepository<Conversation, UUID> {
     List<Conversation> findAllByUserIdOrderByCreatedAtAsc(UUID userId);
+
+    /** The chats on one host account, oldest first. */
+    List<Conversation> findAllByUserIdAndHostIdAndAccountOrderByCreatedAtAsc(UUID userId, UUID hostId, String account);
 }
 
 interface ServiceKeyRepository extends JpaRepository<ServiceKey, String> { }

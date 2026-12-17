@@ -163,6 +163,10 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 .tab-x:hover, .tab:hover { color: var(--text); }
 .tab.add { color: var(--accent); }
 .tab-note { color: var(--muted); font-size: 12px; }
+.tab-group { display: flex; align-items: flex-end; gap: 4px; }
+.tab-sep { align-self: stretch; width: 1px; margin: 6px 10px 0; background: var(--line); }
+.tab-edit { font: inherit; font-size: 13px; color: var(--text); background: var(--bg, transparent); border: 1px solid var(--accent); border-radius: 6px; padding: 4px 7px; margin: 3px 4px 3px 2px; min-width: 6em; }
+.tab-edit:focus-visible { outline: 2px solid var(--accent); }
 .tab:focus-visible, .tab-x:focus-visible { outline: 2px solid var(--accent); }
 .terminal-screen { background: #05080d; border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-height: 320px; white-space: pre-wrap; font-size: 13px; }
 

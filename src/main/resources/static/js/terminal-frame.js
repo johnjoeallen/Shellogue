@@ -30,25 +30,26 @@
   const note = (text, colour = '2') => term.write(`\r\n\x1b[${colour}m[${text}]\x1b[0m\r\n`);
 
   // why: 'closed' (it ended), 'lost' (the connection dropped: the terminal may still be running), 'moved' (another window took it)
-  function end(reason, failed, why = 'closed') {
+  // exited: its shell ended on its own (a program that ran to the end and quit), not because it was closed from outside
+  function end(reason, failed, why = 'closed', exited = false) {
     if (ended) return;
     ended = true;
     term.options.disableStdin = true;
     note(reason, failed ? '31' : '2');
-    tell({ t: 'terminal-closed', reason, failed: !!failed, why });
+    tell({ t: 'terminal-closed', reason, failed: !!failed, why, exited: !!exited });
   }
 
-  function open(conv, command, id) {
+  function open(conv, command, id, autoExit) {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/terminal`);
     ws.onopen = () => send(id
       ? { t: 'attach', conv, id, cols: term.cols, rows: term.rows }
-      : { t: 'open', conv, cols: term.cols, rows: term.rows, command });
+      : { t: 'open', conv, cols: term.cols, rows: term.rows, command, autoExit: !!autoExit });
     ws.onmessage = (e) => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'out') term.write(Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0)));
       else if (m.t === 'opened') { known = true; tell({ t: 'terminal-opened', id: m.id, n: m.n }); term.focus(); }
-      else if (m.t === 'closed') end(m.reason || 'The terminal was closed.', false);
+      else if (m.t === 'closed') end(m.reason || 'The terminal was closed.', false, 'closed', m.exited === true);
       else if (m.t === 'detached') end(m.reason || 'This terminal was opened in another window.', false, 'moved');
       else if (m.t === 'error') end(m.message || 'The terminal could not be opened.', true);
     };
@@ -73,7 +74,7 @@
     if (e.origin !== ORIGIN || e.source !== app) return; // only the app that framed this page
     const m = e.data;
     if (!m) return;
-    if (m.t === 'terminal-open' && typeof m.conv === 'string' && !ws) open(m.conv, typeof m.command === 'string' ? m.command : '', typeof m.id === 'string' ? m.id : '');
+    if (m.t === 'terminal-open' && typeof m.conv === 'string' && !ws) open(m.conv, typeof m.command === 'string' ? m.command : '', typeof m.id === 'string' ? m.id : '', m.autoExit === true);
     else if (m.t === 'terminal-close') send({ t: 'close' }); // ends the program, unlike a lost connection
   });
   tell({ t: 'terminal-ready' });
