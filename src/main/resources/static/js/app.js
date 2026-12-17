@@ -122,7 +122,7 @@ const handlers = {
     if (!host) return note(c, 'Unknown host', args[0] ? `"${args[0]}" is not in the host inventory. Use /hosts to list authorised hosts.` : 'Usage: /connect <host>', 'error');
     host.state = 'connected';
     let target = state.conversations.find((x) => x.host === host.name);
-    if (!target) target = conversation(`New conversation on ${host.name}`, host.name);
+    if (!target) target = conversation('Chat 1', host.name);
     openConversation(target.id);
     note(target, `Connected to ${host.name}`, 'Simulated connection. In the real product the host key is verified against the pinned fingerprint first.');
   },
@@ -137,6 +137,7 @@ const handlers = {
   info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
   terminal: (c) => (c.live ? openTerminal(c) : (c.terminal = !c.terminal, render())),
   chat: (c, args) => newChat(c, args.join(' ').trim()),
+  title: (c, args) => setTitle(c, args),
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
@@ -656,6 +657,27 @@ async function renameChat(c, name) {
   else note(c, 'The name was not changed', 'A name is one line of plain text, up to 80 characters.', 'error');
 }
 
+const TITLE_USAGE = 'Usage: /title <name> names this chat. /title terminal <number> <name> names one of the terminals, for example /title terminal 2 logs.';
+
+/** /title: names this chat, or a terminal on the same host account by its number. A blank name is refused. */
+async function setTitle(c, args) {
+  const terminal = (args[0] || '').toLowerCase() === 'terminal';
+  const name = (terminal ? args.slice(2) : args).join(' ').trim();
+  if (!name || (terminal && !/^\d+$/.test(args[1] || ''))) return note(c, 'Name what?', TITLE_USAGE, 'error');
+  if (!terminal) {
+    if (name.length > 80) return note(c, 'That name is too long', 'A name is at most 80 characters.', 'error');
+    if (!c.live) { c.title = name; return render(); }
+    await renameChat(c, name);
+    return render();
+  }
+  const ws = workspaceFor(c);
+  const t = ws.terminals.find((x) => x.n === Number(args[1]));
+  if (!t || !t.id) return note(c, 'No such terminal', `There is no running terminal ${args[1]} on this host. The tabs show the numbers.`, 'error');
+  if (name.length > 40) return note(c, 'That name is too long', 'A terminal name is at most 40 characters.', 'error');
+  await renameTerminal(ws, t, name);
+  render();
+}
+
 /** Closes a chat: its shell ends and it is deleted. Terminals on the same host account are not touched. */
 async function closeChat(c) {
   const chats = chatsOf(workspaceFor(c));
@@ -904,7 +926,7 @@ function renderNav() {
     ...state.hosts.flatMap((x) => (x.live ? x.accounts : [null]).map((acct) => h('button', {
       class: 'nav-item host' + (state.view === 'conversation' && active().host === x.name && (acct === null || active().account === acct) ? ' current' : ''),
       title: acct ? `Connect to ${x.name} as ${acct}` : undefined,
-      onclick: () => (x.live ? openHost(x.name, acct) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name)).id)),
+      onclick: () => (x.live ? openHost(x.name, acct) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation('Chat 1', x.name)).id)),
     }, h('span', { class: 'dot ' + (x.live || x.state === 'connected' ? 'up' : 'down') }), acct ? `${acct}@${x.name}` : x.name))),
     ...(state.live ? [] : [h('div', { class: 'hint', text: 'Demo hosts. Ask an administrator for access to a real host.' })]),
     ...(state.demoImages.length ? [

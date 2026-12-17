@@ -122,7 +122,7 @@ Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`,
 
 ### Slash commands
 
-`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/title` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
 
 ### Manual pages: /man and /info
 
@@ -138,7 +138,7 @@ It runs a fixed `man` or `info` command on a separate channel of the conversatio
 
 A host account (you as `demo` on `web-01`, say) opens with one **Chat** and one **Terminal** tab. Each group has its own **+** and its own **x**, so you can have as many of either as you like, up to the limits below. The last chat and the last terminal tab cannot be closed.
 
-- **Several chats.** **+ Chat** (or `/chat`, or `/chat Deploys` to name it) opens another conversation on the same host account, with its own shell, working directory and history. Double-click a tab to rename it (one line of plain text, up to 80 characters); closing a chat ends its shell and deletes it.
+- **Several chats.** **+ Chat** (or `/chat`, or `/chat Deploys` to name it) opens another conversation on the same host account, with its own shell, working directory and history. The first is called Chat 1, the next Chat 2, and so on. Double-click a tab to rename it, or type `/title Deploys` (`/title terminal 2 logs` for a terminal; one line of plain text, up to 80 characters for a chat and 40 for a terminal); closing a chat ends its shell and deletes it.
 - **Terminals belong to the host account, not to a chat.** A new terminal starts in the working directory of the chat you opened it from, then lives on its own: closing that chat does not touch it, and any of your chats on that host account shows the same terminals. Terminals can be renamed the same way (40 characters).
 - **Programs that need a terminal close theirs.** When Shellogue offers *Open in terminal* for `vim`, `top` and the like, the terminal it opens closes itself when the program ends well. If the program fails (command not found, Ctrl-C) the tab stays so you can read the error. A terminal you open yourself is never closed for you.
 

@@ -200,4 +200,20 @@ class ChatApiTests {
         mvc.perform(post("/api/conversations").session(me.session()).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"host\":\"" + mine + "\",\"account\":\"deploy\"}")).andExpect(status().isForbidden());
     }
+
+    @Test
+    void chatsStoredUnderTheOldDefaultNameAreNumberedInTheOrderTheyWereOpenedAndChosenNamesAreKept() throws Exception {
+        var me = signedIn();
+        String host = hostFor(me);
+        UUID hostId = jdbc.queryForObject("select id from host where name = ?", UUID.class, host);
+        String[][] rows = {{"New conversation on " + host, "2026-01-01T10:00:00Z"}, {"My own name", "2026-01-01T11:00:00Z"}, {"New conversation on " + host, "2026-01-01T12:00:00Z"}};
+        for (String[] r : rows) {
+            jdbc.update("insert into conversation (id, user_id, host_id, account, title, created_at) values (?, ?, ?, 'tester', ?, ?::timestamptz)",
+                    UUID.randomUUID(), me.id(), hostId, r[0], r[1]);
+        }
+        String sql = new String(new org.springframework.core.io.ClassPathResource("db/migration/V10__chat_default_names.sql").getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.execute(sql);
+        assertThat(jdbc.queryForList("select title from conversation where user_id = ? order by created_at", String.class, me.id()))
+                .containsExactly("Chat 1", "My own name", "Chat 3"); // numbered by position, so a name already taken is not reused
+    }
 }

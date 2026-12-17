@@ -10,6 +10,7 @@ export const COMMANDS = [
   { name: 'info', args: '<topic> | <manual> <node>', summary: 'Show an Info manual from the host in a panel beside the chat' },
   { name: 'terminal', args: '', summary: 'Open another terminal on this host' },
   { name: 'chat', args: '[name]', summary: 'Open another chat on this host' },
+  { name: 'title', args: '<name> | terminal <n> <name>', summary: 'Name this chat or a terminal' },
   { name: 'chart', args: '[bar]', summary: 'Chart selected output' },
   { name: 'table', args: '', summary: 'Render selected output as a table' },
   { name: 'tree', args: '', summary: 'Render selected hierarchical output' },
