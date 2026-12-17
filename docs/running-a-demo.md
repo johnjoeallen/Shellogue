@@ -61,6 +61,23 @@ and `destroy` do what they say.
 A demo user can use nothing but demo sandboxes, and an administrator cannot grant them anything else or be one. Sandbox
 hosts are created and granted only by the demo service, never through the add-host pages, and are not listed there.
 
+## Letting anyone ask for a demo
+
+Set `SHELLOGUE_DEMO_SIGNUP=true` (it needs the sandboxes above and working SMTP). The sign-in page then links to `/demo`:
+
+1. A visitor enters an email address. The answer is always "a link is on its way", whatever the address.
+2. The emailed link, valid for 15 minutes and usable once, opens a page with a button. Pressing it creates a demo account
+   with a random name (`demo-1a2b3c4d`) and signs the visitor in. There is no password; they get back in through the
+   "email me a sign-in link" option while the demo lasts.
+3. The account ends 24 hours after activation. It stops working at that moment, and within a minute the sweeper closes its
+   shells, destroys its sandboxes and deletes the account. The address can then ask for a new demo.
+
+The limits that keep a public form safe: one live demo per address (asking again sends a sign-in link to it, not a second
+account), an address that belongs to a real account never gets mail or a demo, 3 requests per address per hour, 5 per IP
+per hour, a daily cap on mail sent overall, and a cap on live demo accounts (the page says when it is full). Everything is
+in the audit log (`demo.request.*`, `demo.activate`, `demo.expire`). The sandbox cap and the idle reaper still apply, so
+a demo user cannot hold more than a few machines or keep one idle.
+
 ## Adding a distribution
 
 1. Add `key=base-image` to `IMAGES` in `demo-images/build.sh`.
@@ -82,5 +99,6 @@ put it on a network with anything else you care about. The VM holds nothing of v
 - `SandboxWrapperTests` runs the real wrapper against a stub `podman`: hardened options always present, every malformed
   argument refused with nothing started, the cap and the reaper.
 - `DemoSandboxTests` covers the approval bypass and the rules around it against a scripted VM.
+- `DemoSignupTests` covers the emailed-link flow, the limits, expiry and the sweeper.
 - `DemoVmIntegrationTests` (opt-in, `SHELLOGUE_DEMO_VM=1`, VM running with images loaded) provisions a real Debian
   sandbox, connects with the generated key, runs `cat /etc/os-release` and destroys it.

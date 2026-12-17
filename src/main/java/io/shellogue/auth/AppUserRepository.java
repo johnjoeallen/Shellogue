@@ -13,4 +13,6 @@ public interface AppUserRepository extends JpaRepository<AppUser, UUID> {
     boolean existsByEmailIgnoreCase(String email);
     long countByAdminTrueAndEnabledTrue();
     List<AppUser> findAllByOrderByUsernameAsc();
+    List<AppUser> findAllByDemoTrueAndExpiresAtBefore(java.time.Instant when);
+    long countByDemoTrueAndExpiresAtAfter(java.time.Instant when);
 }

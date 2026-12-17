@@ -48,6 +48,14 @@ it is weak. A web app compromise would mean control of the daemon.
 - Sysbox, gVisor or Kata: stronger or unprivileged isolation, but they need the same kind of dedicated host and add moving
   parts. Worth revisiting if the VM approach proves too heavy.
 
+## Self-service demo accounts
+
+Anyone may ask for a demo with an email address (`shellogue.demo.signup`, off by default). The account is created only when
+the emailed single-use link is used, ends 24 hours later (unusable at that instant, then swept: shells closed, sandboxes
+destroyed, account deleted) and cannot be an administrator. Abuse is limited by identical answers whatever the address,
+per-address, per-IP and daily limits, a cap on live demo accounts, and by never touching an address that belongs to a real
+account. The sandbox cap and idle reaper bound what a demo user can consume.
+
 ## Lessons from building it
 
 - Rootless containers get a small user-namespace range (`--userns=auto:size=2048`), so every id a container uses must fall

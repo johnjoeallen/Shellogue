@@ -57,6 +57,7 @@ Cannot (by design, tested in Stage 3):
 | Abuse of the demo approval bypass (granting yourself a real host) | Bypass branches only on `host.kind = DEMO`, set only by the sandbox service; the add-host and grant APIs refuse to create or edit `DEMO` hosts | 4A |
 | Sandbox escape or lateral movement from a demo container | Rootless Podman with per-container user namespaces, dropped capabilities, no egress, limits, tmpfs homes, isolated VM with no route out | 4A |
 | Container control through a compromised web app | No runtime credential in the web app; its SSH key can run only a validated forced command that always applies the hardened options and cannot choose any | 4A |
+| Public demo form abused to spam strangers, exhaust capacity or probe for accounts | Same answer for every address; limits per address, per IP and per day; cap on live demo accounts and sandboxes; real accounts' addresses never touched; links single-use and consumed by a button press; every step audited | 4A |
 | Demo resource exhaustion | Container cap, per-container limits, idle and absolute lifetimes, reaper | 4A |
 | Audit tampering | Append-only, hash-chained, insert-only role, off-host shipping | 1 |
 

@@ -72,6 +72,32 @@ public class AccountService {
 
     public record Created(AppUser user, String temporaryPassword) { }
 
+    /**
+     * A self-service demo account: no one knows its password (it signs in through emailed links), it never has to change
+     * it, and it ends at {@code expiresAt}.
+     */
+    @Transactional
+    public AppUser createSelfServiceDemo(String email, java.time.Instant expiresAt) {
+        String mail = normaliseEmail(email);
+        if (!validEmail(mail)) throw new IllegalArgumentException("Enter a valid email address.");
+        if (users.existsByEmailIgnoreCase(mail)) throw new IllegalArgumentException("That email address is already in use.");
+        String name;
+        do {
+            name = "demo-" + java.util.HexFormat.of().formatHex(randomBytes(4));
+        } while (users.existsByUsernameIgnoreCase(name));
+        AppUser u = new AppUser(name, mail, encoder.encode(randomPassword()), false);
+        u.makeDemo();
+        u.setChosenPassword(u.passwordHash(), null); // not a temporary password: nobody is asked to change it
+        u.expireAt(expiresAt);
+        return users.save(u);
+    }
+
+    private static byte[] randomBytes(int n) {
+        byte[] b = new byte[n];
+        new java.security.SecureRandom().nextBytes(b);
+        return b;
+    }
+
     /** Creates an account with a generated one-time password that must be changed at first login. */
     @Transactional
     public Created createUser(String username, String email, boolean admin) { return createUser(username, email, admin, false); }

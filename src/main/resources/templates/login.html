@@ -27,6 +27,7 @@
       <button type="submit">Sign in</button>
     </form>
     <p><a th:href="@{/forgot}">Forgot your password?</a></p>
+    <p th:if="${demoSignup}"><a th:href="@{/demo}">Try a demo</a></p>
   </main>
 </body>
 </html>

@@ -33,6 +33,7 @@ import io.shellogue.auth.AuditService;
 @ConditionalOnProperty(name = "shellogue.demo.enabled", havingValue = "true")
 public class DemoSandboxService implements SandboxEnsurer {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DemoSandboxService.class);
     public static final String ACCOUNT = "demo";
     private static final Pattern IMAGE_KEY = Pattern.compile("^[a-z0-9]{1,20}$");
     private static final Pattern PORT = Pattern.compile("^port=(\\d{1,5})$", Pattern.MULTILINE);
@@ -114,6 +115,22 @@ public class DemoSandboxService implements SandboxEnsurer {
             if (!r.ok()) throw new SandboxUnavailable(friendly(r));
             existing(user.id(), imageKey).ifPresent(h -> sessions.closeAllFor(h.id()));
             audit.record(user.username(), "demo.destroy", hostName(imageKey, user.id()), "");
+        }
+    }
+
+    /** Throws away everything a demo user had: their containers, their sandbox hosts and the records of both. */
+    public void retire(AppUser user) {
+        synchronized (locks.computeIfAbsent(user.id(), k -> new Object())) {
+            for (DemoSandbox s : sandboxes.findAllById_UserId(user.id())) {
+                try {
+                    SandboxControl.Result r = control.run("destroy " + user.id() + " " + s.id().imageKey());
+                    if (!r.ok()) log.warn("could not remove the sandbox of {}: {}", user.username(), friendly(r));
+                } catch (RuntimeException e) {
+                    log.warn("could not remove the sandbox of {}: {}", user.username(), e.toString()); // the VM's own lifetime limit catches it
+                }
+                hosts.deleteDemo(s.hostId());
+            }
+            locks.remove(user.id());
         }
     }
 

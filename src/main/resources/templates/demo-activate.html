@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · try a demo</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main>
+    <h1>Start your demo</h1>
+    <div th:if="${valid}">
+      <p>Your demo will last <strong th:text="${hours}">24</strong> hours from now. Start it?</p>
+      <form method="post" th:action="@{/demo/activate}">
+        <input type="hidden" name="token" th:value="${token}">
+        <button type="submit">Start my demo</button>
+      </form>
+    </div>
+    <div th:unless="${valid}">
+      <div class="alert error">This link is not valid. It may have been used already, it may have expired, or demos may be full.</div>
+      <p><a th:href="@{/demo}">Ask for a new link</a></p>
+    </div>
+  </main>
+</body>
+</html>

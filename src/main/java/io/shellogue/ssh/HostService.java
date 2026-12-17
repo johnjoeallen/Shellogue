@@ -172,6 +172,15 @@ public class HostService {
         if (changed) sessions.closeAllFor(hostId);
     }
 
+    /** Removes a sandbox host (and with it its grants and conversations). */
+    @Transactional
+    void deleteDemo(UUID hostId) {
+        hosts.findById(hostId).filter(Host::isDemo).ifPresent(h -> {
+            sessions.closeAllFor(hostId);
+            hosts.deleteById(hostId);
+        });
+    }
+
     /** A demo user is granted the one allowed account on their own sandbox without anyone approving it. */
     @Transactional
     void grantDemo(UUID hostId, UUID userId, String account) {

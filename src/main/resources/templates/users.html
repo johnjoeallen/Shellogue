@@ -28,7 +28,7 @@
           <td th:text="${a.username()}">admin</td>
           <td th:text="${a.email() != null} ? ${a.email()} : '(not set yet)'">email</td>
           <td th:text="${a.admin()} ? 'Administrator' : (${a.demo()} ? 'Demo user' : 'User')">role</td>
-          <td th:text="${!a.enabled()} ? 'Disabled' : (${a.mustChangePassword()} ? 'Must change password' : 'Active')">state</td>
+          <td th:text="${!a.enabled()} ? 'Disabled' : (${a.expired()} ? 'Expired' : (${a.mustChangePassword()} ? 'Must change password' : 'Active'))">state</td>
         </tr>
       </tbody>
     </table>

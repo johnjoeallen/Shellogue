@@ -36,6 +36,10 @@ public class AppUser {
     @Column(nullable = false)
     private boolean demo;
 
+    /** When a self-service demo account ends; null for every other account. */
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -58,7 +62,11 @@ public class AppUser {
     public String email() { return email; }
     public String passwordHash() { return passwordHash; }
     public boolean admin() { return admin; }
-    public boolean enabled() { return enabled; }
+    /** Usable now: switched on, and not past its expiry. */
+    public boolean enabled() { return enabled && !expired(); }
+    public boolean expired() { return expiresAt != null && !expiresAt.isAfter(Instant.now()); }
+    public Instant expiresAt() { return expiresAt; }
+    void expireAt(Instant when) { this.expiresAt = when; }
     /** A demo user may only connect to demo sandboxes, and is never an administrator. */
     public boolean demo() { return demo; }
     void makeDemo() {
