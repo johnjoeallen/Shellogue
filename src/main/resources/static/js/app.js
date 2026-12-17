@@ -30,7 +30,7 @@ const state = {
 };
 
 function conversation(title, hostName) {
-  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, terminals: [], dismissed: [], tab: 'chat', watches: [], live: false, serverId: null, status: 'new' };
+  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [], live: false, serverId: null, status: 'new' };
   state.conversations.push(c);
   return c;
 }
@@ -136,6 +136,7 @@ const handlers = {
   man: (c, args) => manual(c, parseMan(args), 'Usage: /man [section] <topic>, for example /man ls or /man 5 passwd'),
   info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
   terminal: (c) => (c.live ? openTerminal(c) : (c.terminal = !c.terminal, render())),
+  chat: (c, args) => newChat(c, args.join(' ').trim()),
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
@@ -519,57 +520,114 @@ function renderConversation() {
   else c.blocks.forEach(mountBlock);
 }
 
-// ---------- terminals: tabs beside the chat ----------
-// A live conversation is a set of tabs: its chat, and any number of real terminals (xterm.js in a frame, a pseudo-terminal
-// on the host behind it). Switching tabs hides things, never ends them; a tab's x closes that one and nothing else. A
-// terminal keeps running when the page goes away, and a reloaded page lists it again and reattaches.
+// ---------- tabs: the chats and terminals of one host account ----------
+// A live host account is a workspace: one or more chats (each a conversation with its own shell and history) and any
+// number of real terminals (xterm.js in a frame, a pseudo-terminal on the host behind it). Terminals belong to the
+// workspace, not to the chat they were opened from, so closing that chat leaves them alone. Switching tabs hides things,
+// never ends them; a tab's x closes that one and nothing else. The last chat cannot be closed, and nor can the last
+// terminal tab (its place stays, ready to start a fresh terminal). A terminal keeps running when the page goes away, and
+// a reloaded page lists it again and reattaches.
 const isTerminalId = (s) => typeof s === 'string' && /^[0-9a-f-]{36}$/.test(s);
 let terminalKeys = 0;
+const workspaces = new Map(); // "host|account" -> { host, account, terminals, dismissed, tab, last, seeded }
+
+function workspaceFor(c) {
+  const key = `${c.host}|${c.account}`;
+  let ws = workspaces.get(key);
+  if (!ws) { ws = { host: c.host, account: c.account, terminals: [], dismissed: [], tab: 'chat', last: null, seeded: false }; workspaces.set(key, ws); }
+  return ws;
+}
+const chatsOf = (ws) => state.conversations.filter((x) => x.live && x.host === ws.host && x.account === ws.account);
+/** A chat of the user's on this host account that still exists: terminals are opened, found and closed through one. */
+const chatFor = (ws, preferred) => (preferred && state.conversations.includes(preferred) ? preferred : chatsOf(ws)[0]);
 
 /** state: idle (running on the server, not shown here yet), connecting, open, closed (it ended), lost (our connection dropped; it may still run), moved (another window took it) */
-function newTerminal({ id = null, n = null, state = 'connecting', command = '' } = {}) {
-  return { key: `t${++terminalKeys}`, id, n, state, command, frame: null };
+function newTerminal({ id = null, n = null, name = '', state = 'connecting', command = '', autoExit = false, from = null } = {}) {
+  return { key: `t${++terminalKeys}`, id, n, name, state, command, autoExit, from, frame: null };
 }
 
-const terminalOf = (c) => (c && c.live ? c.terminals.find((x) => x.key === c.tab) || null : null);
-const allTerminals = () => state.conversations.flatMap((c) => [...c.terminals, ...c.dismissed].map((x) => ({ c, t: x })));
+const terminalOf = (c) => {
+  if (!c || !c.live) return null;
+  const ws = workspaceFor(c);
+  return ws.terminals.find((x) => x.key === ws.tab) || null;
+};
+const allTerminals = () => [...workspaces.values()].flatMap((ws) => [...ws.terminals, ...ws.dismissed].map((x) => ({ ws, t: x })));
 
-function openTerminal(c, command = '') {
+const terminalUrl = (ws, t) => {
+  const chat = chatFor(ws, t.from);
+  return chat && t.id ? `/api/conversations/${encodeURIComponent(chat.serverId)}/terminals/${encodeURIComponent(t.id)}` : null;
+};
+
+/**
+ * Opens another terminal on the chat's host account, started in the chat's directory. With autoExit (a terminal opened
+ * for one program, such as vim) it closes itself when the program ends well; one that fails stays open to be read.
+ */
+function openTerminal(c, command = '', autoExit = false) {
   if (!c.live) { c.terminal = true; render(); return; }
-  const t = newTerminal({ command });
-  c.terminals.push(t);
-  c.tab = t.key;
+  const ws = workspaceFor(c);
+  const t = newTerminal({ command, autoExit, from: c });
+  ws.terminals.push(t);
+  ws.tab = t.key;
+  state.activeId = c.id;
   render();
 }
 
 function selectTab(c, key) {
-  c.tab = key;
+  const ws = workspaceFor(c);
+  ws.tab = key;
   const t = terminalOf(c);
+  // The only terminal has ended: its tab is a place to start a fresh one.
+  if (t && t.state === 'closed' && ws.terminals.length === 1) {
+    t.frame?.remove();
+    ws.terminals = [];
+    return openTerminal(c);
+  }
   // Coming back to a terminal whose connection dropped, or that another window took: attach again.
   if (t && (t.state === 'lost' || t.state === 'moved')) { t.frame?.remove(); t.frame = null; t.state = 'idle'; }
   render();
   if (!t) document.getElementById('input')?.focus();
 }
 
-/** Ends one terminal (and the program in it) and removes its tab. The others, and the chat, are untouched. */
-function closeTerminalTab(c, t) {
-  const wasShown = c.tab === t.key;
+function selectChat(c) {
+  state.view = 'conversation';
+  openLive(c);
+}
+
+/** Ends one terminal (and the program in it) and removes its tab. The others, and the chats, are untouched. */
+function closeTerminalTab(ws, t) {
+  const shown = ws.tab === t.key;
   if (t.id) {
-    fetch(`/api/conversations/${encodeURIComponent(c.serverId)}/terminals/${encodeURIComponent(t.id)}`, { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
+    const url = terminalUrl(ws, t);
+    if (url) fetch(url, { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
     t.frame?.remove();
   } else if (t.frame && t.state === 'connecting') {
     // Not yet told its id, so it cannot be closed by name. Keep the frame to hear it, and close it then.
     t.dismissed = true;
-    c.dismissed.push(t);
+    ws.dismissed.push(t);
     t.frame.hidden = true;
     t.frame.contentWindow?.postMessage({ t: 'terminal-close' }, location.origin);
   } else {
     t.frame?.remove();
   }
-  c.terminals = c.terminals.filter((x) => x !== t);
-  if (wasShown) c.tab = 'chat';
+  ws.terminals = ws.terminals.filter((x) => x !== t);
+  if (shown) ws.tab = 'chat';
   render();
-  if (wasShown) document.getElementById('input')?.focus();
+  if (shown) document.getElementById('input')?.focus();
+}
+
+/** A terminal that was opened for one program and whose program ended well: its tab goes, back to the chat it came from. */
+function autoClose(ws, t) {
+  const shown = ws.tab === t.key;
+  t.frame?.remove();
+  ws.terminals = ws.terminals.filter((x) => x !== t);
+  if (shown) {
+    ws.tab = 'chat';
+    const from = chatFor(ws, t.from);
+    const here = active();
+    if (from && here && here.live && workspaceFor(here) === ws) state.activeId = from.id;
+  }
+  render();
+  if (shown) document.getElementById('input')?.focus();
 }
 
 function ensureFrame(c, t) {
@@ -580,23 +638,112 @@ function ensureFrame(c, t) {
   document.getElementById('terminal-layer').append(t.frame);
 }
 
-const tabLabel = (t) => (t.n === null ? 'New terminal' : `Terminal ${t.n}`);
-const tabNote = (t) => ({ closed: 'ended', lost: 'disconnected', moved: 'moved' }[t.state] || '');
+// ----- chats: another one, a name, closing -----
+
+/** Opens another chat on this host account. A blank name gets the next "Chat N". */
+async function newChat(c, title = '') {
+  if (!c.live) return note(c, 'Not available', 'The simulated demo has one conversation per host.', 'error');
+  try {
+    openLive(await createLive(c.host, c.account, title));
+  } catch (e) {
+    note(c, 'Could not open another chat', e.message, 'error');
+  }
+}
+
+async function renameChat(c, name) {
+  const r = await fetch(`/api/conversations/${encodeURIComponent(c.serverId)}`, { method: 'PATCH', headers: csrfHeaders(), body: JSON.stringify({ title: name }) }).catch(() => null);
+  if (r && r.ok) c.title = name;
+  else note(c, 'The name was not changed', 'A name is one line of plain text, up to 80 characters.', 'error');
+}
+
+/** Closes a chat: its shell ends and it is deleted. Terminals on the same host account are not touched. */
+async function closeChat(c) {
+  const chats = chatsOf(workspaceFor(c));
+  if (chats.length <= 1) return;
+  if (c.blocks.some((b) => b.running) && !confirm(`A command is still running in "${c.title}". Close this chat anyway?`)) return;
+  const r = await fetch(`/api/conversations/${encodeURIComponent(c.serverId)}`, { method: 'DELETE', headers: csrfHeaders() }).catch(() => null);
+  if (!r || !r.ok) {
+    const j = r ? await r.json().catch(() => ({})) : {};
+    return note(active() || c, 'The chat was not closed', j.message || 'Try again in a moment.', 'error');
+  }
+  const i = chats.indexOf(c);
+  const next = chats[i + 1] || chats[i - 1];
+  (c.watches || []).forEach((w) => stopWatch(w));
+  state.conversations = state.conversations.filter((x) => x !== c);
+  if (state.activeId === c.id) openLive(next);
+  else render();
+}
+
+async function renameTerminal(ws, t, name) {
+  const url = terminalUrl(ws, t);
+  const r = url ? await fetch(url, { method: 'PATCH', headers: csrfHeaders(), body: JSON.stringify({ name }) }).catch(() => null) : null;
+  if (r && r.ok) t.name = name;
+}
+
+// ----- the tab bar -----
+let editing = false; // a tab's name is being edited: do not rebuild the bar under it
+
+/** Double-click a tab's name to change it: Enter keeps it, Escape leaves it as it was. */
+function editLabel(label, current, save, maxLength) {
+  editing = true;
+  const input = h('input', { class: 'tab-edit', value: current, maxlength: String(maxLength), 'aria-label': 'Name', size: String(Math.max(8, Math.min(24, current.length + 2))) });
+  label.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (keep) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (keep && name !== current.trim()) await save(name);
+    editing = false;
+    render();
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+function tabItem({ on, text, note, title, closeLabel, onSelect, onClose, onRename }) {
+  const label = h('button', { class: 'tab in-wrap', role: 'tab', 'aria-selected': String(on), title, onclick: onSelect }, text, note ? h('span', { class: 'tab-note', text: ` · ${note}` }) : '');
+  if (onRename) label.addEventListener('dblclick', (e) => { e.preventDefault(); onRename(label); });
+  return h('span', { class: 'tab-wrap' + (on ? ' on' : '') }, label,
+    onClose ? h('button', { class: 'tab-x', title: closeLabel, 'aria-label': closeLabel, onclick: onClose }, '×') : '');
+}
+
+const terminalName = (t) => t.name || (t.n === null ? 'New terminal' : `Terminal ${t.n}`);
+const terminalNote = (t) => ({ closed: 'ended', lost: 'disconnected', moved: 'moved' }[t.state] || '');
 
 function renderTabs(c) {
+  if (editing) return;
+  const ws = workspaceFor(c);
   const bar = clear(document.getElementById('tabs'));
-  const chatOn = !terminalOf(c);
+  const chats = chatsOf(ws);
+  const terminals = ws.terminals;
+  const chatShown = !terminalOf(c);
+  const terminalsAllowed = hostOf(c.host)?.terminals !== false; // restricted mode has no terminals
+  const lastTerminal = terminals.length <= 1;
+
+  const chatTabs = chats.map((x) => tabItem({
+    on: chatShown && x === c, text: x.title, title: 'Double-click to rename',
+    closeLabel: `Close ${x.title}`, onSelect: () => selectChat(x), onClose: chats.length > 1 ? () => closeChat(x) : null,
+    onRename: (label) => editLabel(label, x.title, (name) => (name ? renameChat(x, name) : null), 80),
+  }));
+  const terminalTabs = terminals.length ? terminals.map((t) => tabItem({
+    on: ws.tab === t.key, text: terminalName(t), note: terminalNote(t) + (terminalNote(t) && lastTerminal && t.state === 'closed' ? ', click to restart' : ''),
+    title: 'Double-click to rename', closeLabel: `Close ${terminalName(t)}`,
+    onSelect: () => selectTab(c, t.key), onClose: lastTerminal ? null : () => closeTerminalTab(ws, t),
+    onRename: t.id ? (label) => editLabel(label, terminalName(t), (name) => renameTerminal(ws, t, name), 40) : null,
+  })) : [tabItem({ on: false, text: 'Terminal', title: 'Open a terminal on this host', onSelect: () => openTerminal(c) })];
+
   bar.append(h('div', { class: 'tablist', role: 'tablist' },
-    h('button', { class: 'tab' + (chatOn ? ' on' : ''), role: 'tab', 'aria-selected': String(chatOn), text: 'Chat', onclick: () => selectTab(c, 'chat') }),
-    ...c.terminals.map((t) => {
-      const on = c.tab === t.key;
-      const note = tabNote(t);
-      return h('span', { class: 'tab-wrap' + (on ? ' on' : '') },
-        h('button', { class: 'tab in-wrap', role: 'tab', 'aria-selected': String(on), onclick: () => selectTab(c, t.key) },
-          tabLabel(t), note ? h('span', { class: 'tab-note', text: ` · ${note}` }) : ''),
-        h('button', { class: 'tab-x', title: `Close ${tabLabel(t)}`, 'aria-label': `Close ${tabLabel(t)}`, onclick: () => closeTerminalTab(c, t) }, '×'));
-    }),
-    h('button', { class: 'tab add', title: 'Open another terminal on this host', onclick: () => openTerminal(c) }, '+ Terminal')));
+    h('div', { class: 'tab-group', role: 'group', 'aria-label': 'Chats' }, ...chatTabs,
+      h('button', { class: 'tab add', title: 'Open another chat on this host', onclick: () => newChat(c) }, '+ Chat')),
+    ...(terminalsAllowed ? [h('span', { class: 'tab-sep', 'aria-hidden': 'true' }),
+      h('div', { class: 'tab-group', role: 'group', 'aria-label': 'Terminals' }, ...terminalTabs,
+        h('button', { class: 'tab add', title: 'Open another terminal on this host', onclick: () => openTerminal(c) }, '+ Terminal'))] : [])));
 }
 
 let shownTerminal = null;
@@ -615,31 +762,41 @@ function applyTabs() {
   if (t !== shownTerminal) { shownTerminal = t; if (t) setTimeout(() => t.frame?.contentWindow?.focus(), 0); }
 }
 
+/** Redraws the tab bar if it is the one belonging to this workspace. */
+function refreshTabs(ws) {
+  const c = state.view === 'conversation' ? active() : null;
+  if (c && c.live && workspaceFor(c) === ws) renderTabs(c);
+}
+
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin) return;
   const hit = allTerminals().find((x) => x.t.frame && x.t.frame.contentWindow === e.source); // only our own terminal frames
   if (!hit) return;
-  const { c, t } = hit;
+  const { ws, t } = hit;
   const m = e.data;
   if (!m || typeof m.t !== 'string') return;
   if (m.t === 'terminal-ready') {
-    e.source.postMessage({ t: 'terminal-open', conv: c.serverId, command: t.command || '', id: t.id || '' }, location.origin);
+    const chat = chatFor(ws, t.from);
+    if (!chat) return;
+    e.source.postMessage({ t: 'terminal-open', conv: chat.serverId, command: t.command || '', id: t.id || '', autoExit: !!t.autoExit }, location.origin);
     t.command = '';
   } else if (m.t === 'terminal-opened') {
     if (isTerminalId(m.id)) t.id = m.id;
     if (Number.isInteger(m.n)) t.n = m.n;
     if (t.dismissed) { // closed while it was still opening: now it can be closed by name
-      fetch(`/api/conversations/${encodeURIComponent(c.serverId)}/terminals/${encodeURIComponent(t.id)}`, { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
+      const url = terminalUrl(ws, t);
+      if (url) fetch(url, { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
       t.frame.remove();
-      c.dismissed = c.dismissed.filter((x) => x !== t);
+      ws.dismissed = ws.dismissed.filter((x) => x !== t);
       return;
     }
     t.state = 'open';
-    if (state.view === 'conversation' && active() === c) renderTabs(c);
+    refreshTabs(ws);
   } else if (m.t === 'terminal-closed') {
-    if (t.dismissed) { t.frame.remove(); c.dismissed = c.dismissed.filter((x) => x !== t); return; }
+    if (t.dismissed) { t.frame.remove(); ws.dismissed = ws.dismissed.filter((x) => x !== t); return; }
+    if (t.autoExit && m.exited === true && m.why === 'closed') return autoClose(ws, t);
     t.state = m.why === 'lost' || m.why === 'moved' ? m.why : 'closed';
-    if (state.view === 'conversation' && active() === c) renderTabs(c);
+    refreshTabs(ws);
   }
 });
 
@@ -714,7 +871,7 @@ function updateHeader() {
   if (state.view === 'dashboard') { title.textContent = 'Pinned dashboard'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
   if (state.view === 'demo') { title.textContent = 'Demo machines'; sub.textContent = 'Temporary machines for trying Shellogue'; status.replaceChildren(); document.getElementById('badge').textContent = ''; return; }
   if (state.view === 'keys') { title.textContent = 'SSH identities'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
-  title.textContent = c.title;
+  title.textContent = (c.live && terminalOf(c) ? terminalName(terminalOf(c)) : c.title); // what is on show: the terminal's name, or the chat's
   const badge = document.getElementById('badge');
   badge.textContent = c.live ? 'Live' : 'Demo · simulated data';
   badge.classList.toggle('live', c.live);
@@ -731,6 +888,8 @@ function updateHeader() {
 
 function openConversation(id) {
   state.activeId = id;
+  const opened = state.conversations.find((x) => x.id === id);
+  if (opened && opened.live) { const ws = workspaceFor(opened); ws.tab = 'chat'; ws.last = id; } // a chat, not a terminal
   state.view = 'conversation';
   state.selected = null;
   render();
@@ -764,10 +923,13 @@ function renderNav() {
         onclick: () => startSandbox(i.key, true),
       }, `Reset ${i.label}`)),
     ] : []),
-    h('div', { class: 'nav-title', text: 'Conversations' }),
-    ...state.conversations.map((c) => h('button', {
-      class: 'nav-item conv' + (state.view === 'conversation' && state.activeId === c.id ? ' current' : ''), onclick: () => openConversation(c.id),
-    }, c.title)),
+    // Live chats are tabs on their host account, so only the simulated demo's conversations are listed here.
+    ...(state.conversations.some((c) => !c.live) ? [
+      h('div', { class: 'nav-title', text: 'Conversations' }),
+      ...state.conversations.filter((c) => !c.live).map((c) => h('button', {
+        class: 'nav-item conv' + (state.view === 'conversation' && state.activeId === c.id ? ' current' : ''), onclick: () => openConversation(c.id),
+      }, c.title)),
+    ] : []),
     h('div', { class: 'nav-title', text: 'Workspace' }),
     h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
     ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/users', text: 'Manage users' }), h('a', { class: 'nav-item conv', href: '/admin/audit', text: 'Audit log' })] : []),
@@ -939,7 +1101,7 @@ function offerTerminal(conv, program, command, learned) {
       ? `${program} has failed here before for want of a terminal, so it was not run. Open it in a terminal, or run it here anyway.`
       : `${program} is an interactive or full-screen program. The conversation has no terminal, so it would fail or wait for keys that never come.` }),
     h('div', { class: 'toolbar' },
-      h('button', { class: 'chip primary', text: 'Open in terminal', onclick: () => openTerminal(conv, command) }),
+      h('button', { class: 'chip primary', text: 'Open in terminal', onclick: () => openTerminal(conv, command, true) }),
       h('button', { class: 'chip', text: 'Run here anyway', onclick: () => runLive(conv, command, true) }))));
 }
 
@@ -948,7 +1110,7 @@ function offerTerminalAfterFailure(conv, info, command) {
   note(conv, `${info.program} needed a terminal`, () => h('div', {},
     h('p', {}, 'It failed with: ', h('code', { text: info.evidence })),
     h('p', { text: info.learned ? 'Shellogue will offer the terminal first next time on this host.' : 'This kind of program does not always need one, so Shellogue will not assume it next time.' }),
-    h('div', { class: 'toolbar' }, h('button', { class: 'chip primary', text: 'Run in terminal', onclick: () => openTerminal(conv, command) }))), 'error');
+    h('div', { class: 'toolbar' }, h('button', { class: 'chip primary', text: 'Run in terminal', onclick: () => openTerminal(conv, command, true) }))), 'error');
 }
 
 function interrupt(conv) {
@@ -1081,6 +1243,13 @@ async function startSandbox(key, reset = false) {
       if (reset) {
         // A new container has a new shell: forget the old conversation's attachment so it reconnects.
         for (const c of state.conversations) if (c.live && c.host === j.host) c.status = 'disconnected';
+        for (const ws of workspaces.values()) {
+          if (ws.host !== j.host) continue;
+          [...ws.terminals, ...ws.dismissed].forEach((x) => x.frame?.remove());
+          ws.terminals = [];
+          ws.dismissed = [];
+          ws.tab = 'chat';
+        }
       }
       state.demoBusy = null;
       state.demoWait = null;
@@ -1106,16 +1275,20 @@ function cancelWaiting() {
 }
 
 /** Creates a conversation on a live host (server side), or throws. */
-async function createLive(name, account) {
-  const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name, account }) });
-  if (!r.ok) throw new Error(String(r.status));
+async function createLive(name, account, title = '') {
+  const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name, account, ...(title ? { title } : {}) }) });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j.message || `The server refused it (${r.status}).`);
+  }
   return addLive(await r.json());
 }
 
 /** Opens the conversation for a live host, creating the first one if needed. */
 function openHost(name, account) {
   const acct = account || hostOf(name)?.accounts?.[0];
-  const existing = state.conversations.find((c) => c.live && c.host === name && c.account === acct);
+  const here = state.conversations.filter((c) => c.live && c.host === name && c.account === acct);
+  const existing = here.find((c) => c.id === workspaces.get(`${name}|${acct}`)?.last) || here[0];
   if (existing) return openLive(existing);
   createLive(name, acct).then(openLive).catch(() => note(active(), 'Could not open a conversation', `You may not have access to ${acct}@${name}.`, 'error'));
 }
@@ -1126,8 +1299,13 @@ function addLive(j) {
   c.account = j.account;
   c.serverId = j.id;
   c.shell.cwd = '';
-  // Terminals still running on the server (this page may be a reload): listed as tabs, shown (and attached) when picked.
-  c.terminals = (j.terminals || []).filter((x) => isTerminalId(x.id) && Number.isInteger(x.n)).map((x) => newTerminal({ id: x.id, n: x.n, state: 'idle' }));
+  // Terminals still running on this host account (this page may be a reload): listed as tabs, shown (and attached) when picked.
+  const ws = workspaceFor(c);
+  if (!ws.seeded) {
+    ws.seeded = true;
+    ws.terminals = (j.terminals || []).filter((x) => isTerminalId(x.id) && Number.isInteger(x.n))
+      .map((x) => newTerminal({ id: x.id, n: x.n, name: typeof x.name === 'string' ? x.name : '', state: 'idle', from: c }));
+  }
   return c;
 }
 
@@ -1144,8 +1322,9 @@ async function loadLive() {
   // A demo user starts with no machines: the demo machine buttons are the whole point, so stay live.
   if (!hosts.length && !state.me?.demo) return false;
   state.live = true;
-  state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true }));
+  state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true, terminals: x.terminals !== false }));
   state.conversations = [];
+  workspaces.clear();
   for (const c of convs) addLive(c);
   return true;
 }

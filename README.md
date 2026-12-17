@@ -122,7 +122,7 @@ Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`,
 
 ### Slash commands
 
-`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
 
 ### Manual pages: /man and /info
 
@@ -134,19 +134,27 @@ Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`,
 
 It runs a fixed `man` or `info` command on a separate channel of the conversation's SSH connection, so it works while a command is running and never touches the shell's variables or markers. Only plain names are accepted (letters, digits and `. _ + -`; section and node names are checked the same way), checked in the page and again on the server, so nothing you type is ever passed to a shell. Output is cleaned of escape sequences, cut at 2 MiB, shown as text only, and each request is limited per user and written to the audit log as `help.view`. It works in restricted mode too, because it can run nothing but that fixed command.
 
+### Chats and terminals
+
+A host account (you as `demo` on `web-01`, say) opens with one **Chat** and one **Terminal** tab. Each group has its own **+** and its own **x**, so you can have as many of either as you like, up to the limits below. The last chat and the last terminal tab cannot be closed.
+
+- **Several chats.** **+ Chat** (or `/chat`, or `/chat Deploys` to name it) opens another conversation on the same host account, with its own shell, working directory and history. Double-click a tab to rename it (one line of plain text, up to 80 characters); closing a chat ends its shell and deletes it.
+- **Terminals belong to the host account, not to a chat.** A new terminal starts in the working directory of the chat you opened it from, then lives on its own: closing that chat does not touch it, and any of your chats on that host account shows the same terminals. Terminals can be renamed the same way (40 characters).
+- **Programs that need a terminal close theirs.** When Shellogue offers *Open in terminal* for `vim`, `top` and the like, the terminal it opens closes itself when the program ends well. If the program fails (command not found, Ctrl-C) the tab stays so you can read the error. A terminal you open yourself is never closed for you.
+
 ### Terminal mode
 
 `/terminal` (or **+ Terminal**) opens a real terminal for full-screen programs such as `vim`, `top`, `htop` and `nano`: xterm.js in the browser, a pseudo-terminal on the host, with resize, colours and the mouse.
 
-![A conversation with tabs for Chat, Terminal 1 and Terminal 2, and top running in Terminal 2](docs/images/ui-terminal.png)
+![Tabs for two chats and two terminals, and top running in the second terminal](docs/images/ui-terminal.png)
 
-A conversation is a set of tabs: its **Chat** and any number of terminals. Each terminal is a separate shell on its own SSH connection, started in the conversation's current directory. It does not share the conversation's variables or aliases, and stopping a command in the chat never affects it.
+Each terminal is a separate shell on its own SSH connection, started in the current directory of the chat it was opened from. It does not share a chat's variables or aliases, and stopping a command in a chat never affects it.
 
 - **Switching tabs ends nothing.** A hidden terminal keeps running, and the chat keeps working while you are in a terminal. The **x** on a tab closes that terminal (and what runs in it) and nothing else.
 - **A terminal outlives the page.** Reload, or lose the connection, and the terminal and its program keep running. A reloaded page lists the running terminals as tabs; pick one to reattach, and you see its recent output again (the last 64 KiB of text, kept in memory only) and carry on. A full-screen program redraws itself. A tab marked *disconnected* reconnects when clicked.
 - **One window at a time.** Opening a terminal in a second window takes it from the first, which shows *moved*; click the tab there to take it back.
-- **When a terminal ends:** you close it, its program exits, the conversation is blocked or revoked (every terminal of that conversation closes at once), the session has had no typing for 30 minutes, or nobody has looked at it for 15 minutes.
-- **Limits** (settings, see below): 4 per conversation and 8 per user by default, and 2 for a self-service demo account, so a runaway page cannot flood a host. A connection the host refuses or does not answer is retried twice before the tab reports it.
+- **When a terminal ends:** you close it, its program exits, your access to the host account is blocked or revoked (every terminal of that host account closes at once), the session has had no typing for 30 minutes, or nobody has looked at it for 15 minutes.
+- **Limits** (settings, see below): 4 terminals per host account and 8 per user, 6 chats per host account, and 2 of each for a self-service demo account, so a runaway page cannot flood a host. A connection the host refuses or does not answer is retried twice before the tab reports it.
 
 Access is checked on every message, so removing a user's access closes every terminal at once.
 
@@ -272,7 +280,8 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | The sandbox VM's SSH host key, pinned (print it with `demo-vm/vm.sh host-key`) | `SHELLOGUE_DEMO_CONTROL_HOST_KEY` | none (required when enabled) |
 | How long a sandbox may sit idle before it is removed | `SHELLOGUE_DEMO_IDLE_TTL` | `30m` |
 | Images offered, as `key:Label` pairs (the keys must exist in the VM's `/etc/shellogue-sandbox.conf`) | `SHELLOGUE_DEMO_IMAGES` | `debian13:Debian 13,ubuntu24:Ubuntu 24.04` |
-| Terminals open at once: per conversation, per user, per demo account | `SHELLOGUE_TERMINALS_PER_CONVERSATION`, `_PER_USER`, `_PER_DEMO_USER` | `4`, `8`, `2` |
+| Terminals open at once: per host account, per user, per demo account | `SHELLOGUE_TERMINALS_PER_HOST_ACCOUNT`, `_PER_USER`, `_PER_DEMO_USER` | `4`, `8`, `2` |
+| Chats open at once: per host account, per demo account | `SHELLOGUE_CHATS_PER_HOST_ACCOUNT`, `SHELLOGUE_CHATS_PER_DEMO_USER` | `6`, `2` |
 | Minutes a terminal may run with no page attached before it is closed | `SHELLOGUE_TERMINALS_DETACHED_MINUTES` | `15` |
 | Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |
 | Failed sign-ins per account / per address before sign-in locks, and the window | `SHELLOGUE_LOGIN_MAX_FAILURES`, `_MAX_FAILURES_PER_IP`, `_WINDOW_MINUTES` | `5`, `20`, `15` |

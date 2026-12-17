@@ -62,6 +62,27 @@ Nothing is ever re-run automatically: a command that failed may have partly run,
 - Output flow control is crude: a program that floods the terminal faster than the browser reads gets the connection cut.
 - Not done: file upload and download through the terminal, and recording sessions (deliberately).
 
+## Chats and terminals as tabs of a host account (amended 2026-12-18)
+
+Terminals no longer belong to the chat they were opened from. A user's terminals on one host account live in a
+*workspace* (one per user, host and account, held in memory like the shells), and a host account can have several chats.
+The reason is closing: if a terminal belonged to a chat, closing that chat would have to kill terminals the user had not
+asked to close. So a terminal starts in the current directory of the chat it was opened from and is independent after
+that; the page lists the same terminals under every chat of the host account.
+
+- The tab bar has two groups, chats and terminals, each with its own **+**; the last chat and the last terminal tab
+  cannot be closed (an ended last terminal is a place to start a fresh one). Chats and terminals can be renamed
+  (80 and 40 characters, one line of plain text, audited for chats).
+- Limits follow the workspace: terminals are capped per host account and per user, chats per host account, each lower for
+  a demo account. The old per-conversation terminal cap is gone.
+- Blocking or revoking access, or removing a host or account, closes the workspace's terminals at once, as it did
+  the conversation's.
+- A terminal opened for one program (the *Open in terminal* offer) is told to close itself: the command is typed into the
+  terminal's own shell followed by `; [ $? -eq 0 ] && exit`, so a program that ends well closes the tab and one that
+  fails leaves it for the error to be read. The suffix is added only where appending text cannot change the meaning of the
+  line (no comment, line break, background `&`, here-document, or unclosed quote or bracket); otherwise the command is typed
+  as it is and the terminal stays. A terminal the user opens themselves is never closed for them.
+
 ## Several terminals, kept across reloads (amended 2026-12-17)
 
 The first version had one terminal per conversation, tied to its browser connection: a reload ended it. That made
@@ -83,7 +104,7 @@ previous page, which is told. The cost of surviving is that a program can keep r
 - blocking or revoking access closes every terminal of the conversation at once, as before;
 - a terminal id is a random UUID found only inside a conversation the user owns, after the usual access check.
 
-**Limits are settings, not constants:** 4 per conversation and 8 per user by default, 2 per self-service demo account,
+**Limits are settings, not constants:** 4 per host account and 8 per user by default, 2 per self-service demo account,
 because demo users share a small pool of sandbox machines. The numbers are starting points, not measurements.
 
 **A refused connection is retried.** sshd drops some connections at random when many logins are in progress
