@@ -1,9 +1,9 @@
 import { h, s, clear } from './dom.js';
 import { formatDuration, formatTime, sanitizeOutput } from './format.js';
-import { parseOutput, toCsv } from './parse.js';
+import { visualise, toCsv } from './parse.js';
 import { HOSTS, execute, newShell, samplePoints } from './mock.js';
 import { COMMANDS, findCommand, matchCommands } from './commands.js';
-import { renderRaw, renderNative, renderTable, renderBarChart, renderLines } from './render.js';
+import { renderRaw, renderNative, nativeIsChart, renderTable, renderBarChart, renderLines } from './render.js';
 
 const USER = 'jallen';
 let nextId = 1;
@@ -72,11 +72,16 @@ function runShell(conv, text) {
     block.running = false;
     block.exit = exit;
     block.durationMs = performance.now() - t0;
-    block.dataset = parseOutput(text, block.raw);
-    block.view = conv.visual && block.dataset ? 'native' : 'raw'; // fixed at run time; toggling never rewrites old blocks
     refreshBlock(block);
     updateHeader();
     scrollToEnd();
+    // The simulated shell has no server behind it, so ask for the dataset; a real shell's arrives with the end message.
+    visualise(csrfHeaders(), text, block.raw).then((ds) => {
+      if (!ds) return;
+      block.dataset = ds;
+      block.view = conv.visual ? 'native' : 'raw'; // fixed at run time; toggling never rewrites old blocks
+      refreshBlock(block);
+    });
   }, 35);
 }
 
@@ -221,9 +226,17 @@ function retro(conv, view, args = []) {
   if (!setView(b, view)) note(conv, `Cannot render as ${view}`, `This output is a ${b.dataset.kind}; ${view} does not apply. Raw output is unchanged.`, 'error');
 }
 
+/** Which toolbar button the native view corresponds to. */
+function nativeChip(ds) {
+  if (!ds) return null;
+  return ds.kind === 'tree' ? 'tree' : nativeIsChart(ds) ? 'chart' : 'table';
+}
+
 function viewsFor(b) {
   if (!b.dataset) return [];
-  return b.dataset.kind === 'tree' ? ['tree'] : ['table', 'chart'];
+  const ds = b.dataset;
+  if (ds.kind === 'tree') return ['tree'];
+  return nativeIsChart(ds) || (ds.labelColumn && ds.valueColumn) ? ['table', 'chart'] : ['table'];
 }
 
 function setView(b, view) {
@@ -238,7 +251,7 @@ function renderView(b) {
   if (b.view === 'raw' || !b.dataset) return renderRaw(b.raw);
   const ds = b.dataset;
   if (b.view === 'table') return renderTable(ds);
-  if (b.view === 'chart') return ds.adapter === 'ps' ? renderBarChart(ds) : renderNative(ds);
+  if (b.view === 'chart') return nativeIsChart(ds) ? renderNative(ds) : renderBarChart(ds);
   return renderNative(ds); // native and tree
 }
 
@@ -358,7 +371,7 @@ function outputCard(b) {
   showTitle ? h('h3', { text: b.dataset.title }) : null,
   h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
   b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : !offerVisual ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
-    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && ((v === 'chart' && b.dataset?.adapter !== 'ps' && b.dataset?.kind !== 'tree') || (v === 'tree') || (v === 'table' && b.dataset?.adapter === 'ps'))) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
+    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && v === nativeChip(b.dataset)) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
     offerVisual ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
   ));
 }
@@ -746,7 +759,7 @@ function onServerMessage(m) {
       block.exit = m.exit;
       block.durationMs = m.ms;
       if (m.cwd) conv.shell.cwd = m.cwd;
-      block.dataset = block.truncated ? null : parseOutput(block.cmd, block.raw);
+      block.dataset = block.truncated ? null : (m.dataset || null); // made on the server by a recipe, from the same output
       block.view = conv.visual && block.dataset ? 'native' : 'raw';
       refreshBlock(block);
       if (block.truncated) note(conv, 'Output truncated in the page', 'Only the first 1 MiB is shown, and it is not stored anywhere else yet.');

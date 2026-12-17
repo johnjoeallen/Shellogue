@@ -1,0 +1,13 @@
+{
+  "id": "ps",
+  "title": "Processes",
+  "match": {
+    "command": "^ps(\\s|$)",
+    "firstLine": "^\\s*PID\\s+USER\\s+RSS\\s+COMMAND\\s*$"
+  },
+  "steps": [
+    { "table": { "columns": ["PID", "USER", "RSS", "COMMAND"] } },
+    { "convert": { "PID": "int", "RSS": { "as": "int", "times": 1024, "unit": "bytes" } } }
+  ],
+  "view": { "type": "table", "label": "COMMAND", "value": "RSS", "sortable": true }
+}

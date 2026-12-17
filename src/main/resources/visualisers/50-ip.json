@@ -1,0 +1,19 @@
+{
+  "id": "ip",
+  "title": "Network interfaces",
+  "match": {
+    "command": "^ip(\\s+-\\S+)*\\s+-j(son)?(\\s|$)",
+    "firstLine": "^\\s*\\["
+  },
+  "steps": [
+    { "json": true },
+    { "rows": { "columns": {
+        "Interface": "ifname",
+        "State": "operstate",
+        "MTU": "mtu",
+        "MAC": "address",
+        "Address": "addr_info.0.local"
+    } } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

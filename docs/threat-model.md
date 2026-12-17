@@ -51,7 +51,7 @@ Cannot (by design, tested in Stage 3):
 | Host impersonation | Admin-pinned host keys; changed key blocks | 2 |
 | Forged command markers | Per-command server nonces; exit status untrusted for audit | 4 |
 | Escape-sequence or HTML injection from output | Never render output as HTML; sanitise ANSI | 4 |
-| Output executing code in visualisation | Declarative, schema-validated specs only | 6 |
+| Output executing code in visualisation | Recipes are data run by a small fixed interpreter on the server (no loops, no code, unknown steps rejected at load); datasets are plain data drawn by fixed components that insert text only; every run has time (regex matches included), output, row and depth limits and a failure shows raw text; recipes come from a file on the server, never from users or output | 6 |
 | Path traversal and symlinks in file transfer | Remote permissions respected; explicit tests | 7 |
 | Prompt injection from files and logs | Output untrusted; approval shows the real command | 9 |
 | Abuse of the demo approval bypass (granting yourself a real host) | Bypass branches only on `host.kind = DEMO`, set only by the sandbox service; the add-host and grant APIs refuse to create or edit `DEMO` hosts | 4A |

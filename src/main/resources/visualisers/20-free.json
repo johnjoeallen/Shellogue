@@ -1,0 +1,32 @@
+{
+  "id": "free",
+  "title": "Memory allocation",
+  "match": {
+    "command": "^free(\\s|$)",
+    "firstLine": "^\\s*total\\s+used\\s+free"
+  },
+  "vars": {
+    "unit": {
+      "default": 1024,
+      "rules": [
+        { "arg": "^-[a-z]*b[a-z]*$|^--bytes$", "value": 1 },
+        { "arg": "^-[a-z]*k[a-z]*$|^--kibi$|^--kilo$", "value": 1024 },
+        { "arg": "^-[a-z]*m[a-z]*$|^--mebi$|^--mega$", "value": 1048576 },
+        { "arg": "^-[a-z]*g[a-z]*$|^--gibi$|^--giga$", "value": 1073741824 },
+        { "arg": "^--tebi$|^--tera$", "value": 1099511627776 }
+      ]
+    },
+    "human": {
+      "default": false,
+      "rules": [ { "arg": "^--human$|^-[a-z]*h[a-z]*$", "value": true } ]
+    }
+  },
+  "steps": [
+    { "table": { "leadingLabel": "Kind", "ragged": true } },
+    { "filter": { "column": "Kind", "matches": "^Mem:$" } },
+    { "unpivot": { "nameColumn": "Metric", "valueColumn": "Bytes", "drop": ["Kind"] } },
+    { "when": { "var": "human", "is": true }, "convert": { "Bytes": "size" } },
+    { "when": { "var": "human", "is": false }, "convert": { "Bytes": { "as": "int", "times": "$unit", "unit": "bytes" } } }
+  ],
+  "view": { "type": "donut", "label": "Metric", "value": "Bytes", "total": "total", "used": "used", "remaining": "available" }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "df",
+  "title": "Disk utilisation",
+  "match": {
+    "command": "^df(\\s|$)",
+    "firstLine": "^Filesystem\\s+Size\\s+Used\\s+Avail(?:able)?\\s+Use%\\s+Mounted on"
+  },
+  "steps": [
+    { "table": { "columns": ["Filesystem", "Size", "Used", "Avail", "Use%", "Mounted"] } },
+    { "convert": { "Size": "size", "Used": "size", "Avail": "size", "Use%": "percent" } }
+  ],
+  "view": { "type": "bars", "label": "Mounted", "value": "Use%", "max": 100, "colour": "threshold", "tooltip": "Filesystem" }
+}

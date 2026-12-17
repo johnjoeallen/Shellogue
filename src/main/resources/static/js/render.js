@@ -28,16 +28,29 @@ function expandableRow(ds, r, label, cells) {
   return h('div', { class: 'bar-row' }, arrow, ...cells, detail);
 }
 
-export function renderCapacityBars(ds) {
-  return h('div', { class: 'bars' }, ds.rows.map((r) => expandableRow(ds, r, r.Mounted, [
-    h('span', { class: 'bar-label', text: r.Mounted, title: r.Filesystem }),
-    h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${r['Use%']}%`, background: colour(r['Use%']) } })),
-    h('span', { class: 'bar-value', text: `${r['Use%']}%` }),
-  ])));
+/**
+ * Bars from the view spec: {label, value, max, colour: 'threshold' | 'blue', tooltip}. The bar is the value as a share of
+ * max (100 for percentages, else the largest value); 'threshold' turns amber then red as it fills.
+ */
+export function renderBars(ds) {
+  const v = ds.view;
+  const column = ds.columns.find((c) => c.name === v.value);
+  const max = v.max ?? (column.unit === 'percent' ? 100 : Math.max(...ds.rows.map((r) => r[v.value]), 1));
+  return h('div', { class: 'bars' }, ds.rows.map((r) => {
+    const share = Math.max(0, Math.min(100, (r[v.value] / max) * 100));
+    return expandableRow(ds, r, String(r[v.label]), [
+      h('span', { class: 'bar-label', text: String(r[v.label]), title: v.tooltip ? String(r[v.tooltip]) : undefined }),
+      h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${share}%`, background: v.colour === 'threshold' ? colour(share) : 'var(--blue)' } })),
+      h('span', { class: 'bar-value' + (column.unit === 'percent' ? '' : ' wide'), text: fmtCell(r[v.value], column) }),
+    ]);
+  }));
 }
 
+/** A ring of used against total, from the view spec: the rows named by view.total, view.used and view.remaining. */
 export function renderDonut(ds) {
-  const { total, used, available } = ds.memory;
+  const v = ds.view;
+  const get = (name) => ds.rows.find((r) => r[v.label] === name)[v.value];
+  const total = get(v.total), used = get(v.used), available = get(v.remaining);
   const pct = Math.round((used / total) * 100);
   const R = 52, C = 2 * Math.PI * R;
   const svg = s('svg', { viewBox: '0 0 140 140', class: 'donut', role: 'img', 'aria-label': `Memory ${pct}% used` },
@@ -66,6 +79,7 @@ export function renderTree(ds) {
 }
 
 function fmtCell(value, column) {
+  if (value === null || value === undefined) return ''; // a value the output did not have
   if (column.unit === 'bytes') return formatBytes(value);
   if (column.unit === 'percent') return `${value}%`;
   return String(value);
@@ -125,10 +139,15 @@ export function renderLines(series, { height = 150, labels = ['0 min', '5 min'] 
   return s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'lines', role: 'img', 'aria-label': 'Time series chart' }, ...kids);
 }
 
-/** The default "visualised" view for a dataset. */
+/** The default "visualised" view for a dataset: whatever its recipe's view asks for. */
 export function renderNative(ds) {
-  if (ds.adapter === 'df') return renderCapacityBars(ds);
-  if (ds.adapter === 'free') return renderDonut(ds);
-  if (ds.kind === 'tree') return renderTree(ds);
-  return renderTable(ds);
+  switch (ds.view?.type) {
+    case 'bars': return renderBars(ds);
+    case 'donut': return renderDonut(ds);
+    case 'tree': return renderTree(ds);
+    default: return renderTable(ds);
+  }
 }
+
+/** True when the native view is already a chart, so the Chart button has nothing more to add. */
+export const nativeIsChart = (ds) => ds.view?.type === 'bars' || ds.view?.type === 'donut';

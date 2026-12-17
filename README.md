@@ -12,9 +12,9 @@ Shellogue is fully functional without an AI provider, an API key or any external
 
 > **Status: early development.** What exists today is the account system, host inventory with pinned keys, real persistent SSH shells, and a UI that falls back to simulated data when you have no hosts. There is no signer, approval flow, monitoring on live hosts or AI yet. See [What works today](#what-works-today).
 >
-> The images below are design mock-ups from the product concept, not screenshots of the current build. Their values are illustrative.
+> The interface screenshots below are of the running application, connected over SSH to a real host. The dashboard and AI approval images, and the diagrams, are still design mock-ups of features that are not built yet, and are labelled as such.
 
-![A df -h response shown as capacity bars, with hosts and conversations in the sidebar](docs/images/ui-disk-utilisation.png)
+![A df -h response drawn as capacity bars for each mount point, with hosts and conversations in the sidebar](docs/images/ui-disk-utilisation.png)
 
 *A `df -h` response with visualisation on: commands on the right, output blocks on the left.*
 
@@ -33,7 +33,7 @@ The interface resembles a messaging app. Your commands appear on the right and t
 - A leading `\` forces literal shell execution, for example `\/visual` or `\? `.
 - Typing `/` opens a searchable palette with help and argument hints. `?` calls the AI only when submitted as a request.
 
-![The command palette listing /visual, /chart, /connect, /terminal, /watch and /keys](docs/images/ui-command-discovery.png)
+![The command palette after typing a slash, listing /help, /hosts, /connect, /disconnect, /sessions, /visual, /terminal, /chart and /table](docs/images/ui-command-discovery.png)
 
 *Typing `/` opens the command palette.*
 
@@ -56,7 +56,7 @@ You can switch conversations without closing the remote sessions. A lost connect
 
 Visualisation is off by default, independent of AI, and toggled per conversation with `/visual`. It changes how later output is shown, not what runs or how earlier blocks look.
 
-- Deterministic format detection and per-command adapters turn output into typed datasets.
+- Deterministic **recipes** turn a command's output into a typed dataset. A recipe is a small JSON file: which commands it applies to, a short pipeline of steps, and how to draw the result. The server runs them when a command ends (so they are tested in CI), and the page only draws datasets. See [Visualisation recipes](docs/visualisation-recipes.md).
 - Renderers are native components (capacity bars, a memory donut, device trees, sortable tables, bar charts and live line plots), never generated JavaScript or HTML.
 - Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
 - Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart and Tree buttons or `/chart`, `/table` and `/tree`.
@@ -66,25 +66,30 @@ Commands with a visualisation today. The match is on the command's first word, t
 | Command | Shown as | Requirements |
 | --- | --- | --- |
 | `df -h` | Capacity bars per mount point, with used, size and free under each, and an arrow for the other columns | The standard table. `df -i` and `df -T` are not recognised. |
-| `free -h` | Memory and swap bars | Any of `-b`, `-k`, `-m`, `-g` or `-h`. |
+| `free -h` | A ring of memory used against total, with used and available | Any of `-b`, `-k`, `-m`, `-g` or `-h`. |
 | `lsblk -J` | Expandable tree of block devices | Needs the JSON flag. Plain `lsblk` stays text. |
 | `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
+| `ip -j addr` (also `link`, `-json`) | Sortable table of interfaces: state, MTU, MAC, first address | Needs the JSON flag. Plain `ip addr` stays text. |
 
-Adapters for `ip -j`, `ss` and others are planned. A new one needs a parser in `static/js/parse.js` and a renderer in `static/js/render.js`.
+![Network interfaces from ip -j addr as a table of interface, state, MTU, MAC and first address](docs/images/ui-network-interfaces.png)
 
-With visualisation off, output stays as raw text and the toolbar offers Raw, Table, Chart, Copy and Pin:
+*`ip -j addr`, drawn by a recipe: this one is a short JSON file, not code.*
 
-![Raw df output with a toolbar of Raw, Table, Chart, Copy and Pin, and Visualisation OFF](docs/images/ui-raw-output-toolbar.png)
+Adding a command is adding a file, not code: a recipe in `src/main/resources/visualisers/`, or in a directory named by `SHELLOGUE_VISUAL_RECIPES_DIR` (which can replace a built-in one). The language has no loops or code, every run has time and size limits, and a recipe that does not fit the output shows the raw text. [Visualisation recipes](docs/visualisation-recipes.md) is the reference, with a worked example (`ss`).
+
+With visualisation off, output stays as raw text, with a copy button:
+
+![Raw df output as plain text with a copy button, and Visualisation OFF under the command box](docs/images/ui-raw-output-toolbar.png)
 
 With it on, recognised output is drawn natively:
 
-| Memory (`free -m`) | Devices (`lsblk -J`) |
+| Memory (`free -h`) | Devices (`lsblk -J`) |
 | --- | --- |
-| ![A memory donut showing 43% of 128 GiB used](docs/images/ui-memory.png) | ![A device tree of nvme0n1 and sda with partitions](docs/images/ui-block-devices.png) |
+| ![A memory ring showing 15% of 123 GiB used, with used and available](docs/images/ui-memory.png) | ![A device tree of nvme0n1 and its seven partitions, with sizes and mount points](docs/images/ui-block-devices.png) |
 
-Earlier output can be converted afterwards without re-running anything, for example `/chart bar` on `ps` output:
+Earlier output can be converted afterwards without re-running anything. Here `ps` was run first with visualisation off, then `/visual` and `/chart bar` turned it into a chart:
 
-![A bar chart of process memory for java, postgres, dockerd and nginx](docs/images/ui-retrospective-chart.png)
+![A bar chart of process memory for sshd-session, sshd, ps and bash, converted from earlier ps output](docs/images/ui-retrospective-chart.png)
 
 The pipeline is deterministic. Raw output is always stored, and anything that does not parse into a valid dataset stays a raw text block:
 
@@ -110,7 +115,9 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 
 `/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
 
-![A pinned dashboard with four host cards and a CPU history line chart](docs/images/ui-dashboard.png)
+![Design mock-up, not yet built: a pinned dashboard with four host cards and a CPU history line chart](docs/images/ui-dashboard.png)
+
+*Design mock-up. Dashboards are not built yet.*
 
 ### Optional AI
 
@@ -121,9 +128,9 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 - Command output is never sent to a provider automatically. You choose and can redact what leaves the application.
 - Providers are configurable: OpenAI-compatible endpoints, local models or enterprise gateways.
 
-![An AI investigation of /tmp with 4.8 GiB recoverable and buttons to review paths and commands, approve or cancel](docs/images/ui-ai-approval.png)
+![Design mock-up, not yet built: an AI investigation of /tmp with 4.8 GiB recoverable and buttons to review paths and commands, approve or cancel](docs/images/ui-ai-approval.png)
 
-*The AI shows what it found and waits for approval before anything that changes the host.*
+*Design mock-up. The AI shows what it found and waits for approval before anything that changes the host. The AI assistant is not built yet.*
 
 ## Security model
 
@@ -191,6 +198,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
 | Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
 | Restrict browser commands to the safe list (optional, global; every command is audited either way) | `SHELLOGUE_RESTRICT_COMMANDS` | `false` |
+| Extra visualisation recipes (a directory of `*.json`, see [Visualisation recipes](docs/visualisation-recipes.md)) | `SHELLOGUE_VISUAL_RECIPES_DIR` | none |
 | Enable demo sandboxes (see [Running a demo](docs/running-a-demo.md)) | `SHELLOGUE_DEMO_ENABLED` | `false` |
 | Let anyone request a demo by email (needs SMTP and the demo sandboxes) | `SHELLOGUE_DEMO_SIGNUP` | `false` |
 | How long a self-service demo account lasts, and an optional cap on how many may exist at once (0 means no cap: the limit is the 20 machines, and people wait for one) | `SHELLOGUE_DEMO_ACCOUNT_HOURS`, `SHELLOGUE_DEMO_MAX_ACCOUNTS` | `24`, `0` |

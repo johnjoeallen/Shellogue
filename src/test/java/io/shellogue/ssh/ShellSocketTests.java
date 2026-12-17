@@ -148,6 +148,20 @@ class ShellSocketTests {
         JsonNode end = next(in, "end");
         assertThat(end.path("exit").asInt()).isZero();
         assertThat(end.path("cwd").asString()).isEqualTo("/tmp");
+        assertThat(end.has("dataset")).as("plain output has no recipe, so no dataset").isFalse();
+
+        // A command with a recipe arrives with its dataset, made on the server from the real output.
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "2", "cmd", "df -h")), true);
+        JsonNode dfEnd = next(in, "end");
+        assertThat(dfEnd.path("exit").asInt()).isZero();
+        assertThat(dfEnd.path("dataset").path("adapter").asString()).isEqualTo("df");
+        assertThat(dfEnd.path("dataset").path("view").path("type").asString()).isEqualTo("bars");
+        assertThat(dfEnd.path("dataset").path("rows").size()).isGreaterThan(0);
+        assertThat(dfEnd.path("dataset").path("rows").get(0).path("Use%").isNumber()).isTrue();
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "3", "cmd", "ps -eo pid,user,rss,comm")), true);
+        JsonNode psEnd = next(in, "end");
+        assertThat(psEnd.path("dataset").path("adapter").asString()).isEqualTo("ps");
+        assertThat(psEnd.path("dataset").path("rows").size()).isGreaterThan(0);
         // The shell opening and the command, with its exact text, are in the audit log.
         var events = audit.recent(50, null);
         assertThat(events).anyMatch(e -> e.actor().equals("carol") && e.action().equals("shell.open") && e.target().equals("tester@harness"));

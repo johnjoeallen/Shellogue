@@ -1,0 +1,14 @@
+{
+  "id": "lsblk",
+  "title": "Block devices",
+  "match": {
+    "command": "^lsblk(\\s|$)",
+    "firstLine": "^\\s*\\{"
+  },
+  "steps": [
+    { "json": true },
+    { "path": "blockdevices" },
+    { "tree": { "label": "name", "children": "children", "detail": ["size", "mountpoint", "mountpoints", "type"] } }
+  ],
+  "view": { "type": "tree" }
+}

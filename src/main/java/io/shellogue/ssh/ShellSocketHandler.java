@@ -34,8 +34,11 @@ public class ShellSocketHandler extends TextWebSocketHandler {
 
     private final CommandPolicy policy;
     private final io.shellogue.auth.AuditService audit;
+    private final io.shellogue.visual.Visualiser visualiser;
 
-    ShellSocketHandler(ShellSessions sessions, CommandPolicy policy, io.shellogue.auth.AuditService audit) {
+    ShellSocketHandler(ShellSessions sessions, CommandPolicy policy, io.shellogue.auth.AuditService audit,
+                       io.shellogue.visual.Visualiser visualiser) {
+        this.visualiser = visualiser;
         this.sessions = sessions;
         this.policy = policy;
         this.audit = audit;
@@ -85,14 +88,26 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         }
                         // Written before the command runs: if the audit log cannot be written, the command does not run.
                         audit.record(user, "command.run", s.account() + "@" + s.host().name(), cmd, ip);
+                        // Kept (up to what the page keeps) so a recipe can turn it into a dataset when the command ends.
+                        final StringBuilder captured = new StringBuilder();
+                        final boolean[] tooLong = { false };
                         s.execute(cmd, new ShellSession.Listener() {
                         @Override public void output(String text) {
+                            if (!tooLong[0]) {
+                                if (captured.length() + text.length() > io.shellogue.visual.Visualiser.MAX_OUTPUT) tooLong[0] = true;
+                                else captured.append(text);
+                            }
                             for (int i = 0; i < text.length(); i += CHUNK) {
                                 send(out, java.util.Map.of("t", "out", "conv", conv, "id", id, "data", text.substring(i, Math.min(text.length(), i + CHUNK))));
                             }
                         }
                         @Override public void finished(int exit, String cwd, long millis, String note) {
-                            send(out, java.util.Map.of("t", "end", "conv", conv, "id", id, "exit", exit, "cwd", cwd, "ms", millis, "note", note == null ? "" : note));
+                            var end = new java.util.LinkedHashMap<String, Object>();
+                            end.put("t", "end"); end.put("conv", conv); end.put("id", id); end.put("exit", exit);
+                            end.put("cwd", cwd); end.put("ms", millis); end.put("note", note == null ? "" : note);
+                            var dataset = tooLong[0] ? null : dataset(cmd, captured.toString());
+                            if (dataset != null) end.put("dataset", dataset);
+                            send(out, end);
                         }
                         });
                     }
@@ -112,6 +127,17 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                 send(out, java.util.Map.of("t", "error", "conv", conv, "id", id, "message", "Something went wrong."));
             }
         });
+    }
+
+    /** What a recipe makes of this command's output, or null: then the page just shows the text. Never fails the command. */
+    private JsonNode dataset(String cmd, String output) {
+        try {
+            JsonNode ds = visualiser.visualise(cmd, io.shellogue.visual.OutputSanitizer.clean(output));
+            return ds != null && ds.toString().length() < 700_000 ? ds : null;
+        } catch (RuntimeException e) {
+            log.debug("visualisation failed: {}", e.toString());
+            return null;
+        }
     }
 
     private void send(ConcurrentWebSocketSessionDecorator out, java.util.Map<String, ?> payload) {
