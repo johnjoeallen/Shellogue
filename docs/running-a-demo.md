@@ -73,7 +73,7 @@ Set `SHELLOGUE_DEMO_SIGNUP=true` (it needs the sandboxes above and working SMTP)
    shells, destroys its sandboxes and deletes the account. The address can then ask for a new demo.
 
 **As many demo accounts as you like, 20 machines at a time.** Accounts cost almost nothing; the limit is the sandbox cap on
-the VM (20 by default). A new demo user is started on a machine straight away. If all are in use they see "We are at
+the VM (20 by default). A demo user picks Debian or Ubuntu and gets a machine in a few seconds. If all are in use, picking one shows "We are at
 capacity. Please wait: we will connect you as soon as a machine is free" and their place in the queue, and are connected
 automatically when it is their turn. The queue is first come first served; only the person at the front tries for a
 machine, and anyone who closes the tab drops out after 30 seconds so they never hold up the rest. Machines come free as

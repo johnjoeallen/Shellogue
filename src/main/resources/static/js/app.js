@@ -538,8 +538,10 @@ function renderNav() {
         class: 'nav-item host', disabled: !!state.demoBusy, title: i.host ? 'Open your sandbox' : 'Create a temporary sandbox',
         onclick: () => startSandbox(i.key),
       }, h('span', { class: 'dot ' + (i.host ? 'up' : 'down') }), state.demoBusy === i.key ? (state.demoWait ? 'Waiting for a free machine…' : 'Starting your sandbox…') : i.label)),
-      state.demoWait ? h('div', { class: 'hint', text: `At capacity: you are number ${state.demoWait.position} in the queue.` }) : null,
-      state.demoWait ? h('button', { class: 'nav-item conv', onclick: cancelWaiting, text: 'Cancel waiting' }) : null,
+      ...(state.demoWait ? [
+        h('div', { class: 'hint', text: `At capacity: you are number ${state.demoWait.position} in the queue.` }),
+        h('button', { class: 'nav-item conv', onclick: cancelWaiting, text: 'Cancel waiting' }),
+      ] : []),
       h('div', { class: 'hint', text: 'Temporary. Removed after a while idle.' }),
       ...state.demoImages.filter((i) => i.host).map((i) => h('button', {
         class: 'nav-item conv', disabled: !!state.demoBusy, title: 'Throw this sandbox away and start a fresh one',
@@ -961,10 +963,7 @@ function startDemo() {
     // A demo user with no sandbox yet: show the demo machines instead of an empty shell.
     state.hosts = [];
     state.view = 'demo';
-    render();
-    // They came for a machine: start the first one now. If every machine is in use they are told, and connected when one frees.
-    if (state.demoImages.length) startSandbox(state.demoImages[0].key);
-    return;
+    return render();
   }
   if (!first) {
     try { first = await createLive(state.hosts[0].name, state.hosts[0].account); } catch { return startDemo(); }

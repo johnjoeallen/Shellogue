@@ -49,8 +49,9 @@ public class Host {
     public UUID id() { return id; }
     public Kind kind() { return kind; }
     public boolean isDemo() { return kind == Kind.DEMO; }
-    /** A recreated sandbox listens on a new port with a new host key. */
-    void relocate(int port, String key, String fingerprint) {
+    /** A recreated sandbox listens on a new port with a new host key; the VM itself may have moved too. */
+    void relocate(String hostname, int port, String key, String fingerprint) {
+        this.hostname = hostname;
         this.port = port;
         this.hostKey = key;
         this.hostKeyFingerprint = fingerprint;

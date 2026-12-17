@@ -100,7 +100,7 @@ public class DemoSandboxService implements SandboxEnsurer {
             if (!r.ok()) throw new SandboxUnavailable(friendly(r));
             int port = Integer.parseInt(match(PORT, r.out(), "no port"));
             String key = match(HOST_KEY, r.out(), "no host key");
-            hosts.relocateDemo(host.id(), port, key, SshConnector.fingerprintOf(key));
+            hosts.relocateDemo(host.id(), sandboxHost, port, key, SshConnector.fingerprintOf(key));
             hosts.grantDemo(host.id(), user.id(), ACCOUNT);
             remember(user.id(), imageKey, host.id());
             audit.record(user.username(), "demo.provision", host.name(), r.out().contains("state=created") ? "created" : "reused");

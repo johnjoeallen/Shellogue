@@ -164,10 +164,11 @@ public class HostService {
     }
 
     @Transactional
-    void relocateDemo(UUID hostId, int port, String key, String fingerprint) {
+    void relocateDemo(UUID hostId, String hostname, int port, String key, String fingerprint) {
         Host h = hosts.findById(hostId).filter(Host::isDemo).orElseThrow();
-        boolean changed = h.port() != port || !h.hostKey().equals(key);
-        h.relocate(port, key, fingerprint);
+        // The VM's address is part of the record: one made before SHELLOGUE_DEMO_HOST was set would otherwise keep pointing at 127.0.0.1.
+        boolean changed = !h.hostname().equals(hostname) || h.port() != port || !h.hostKey().equals(key);
+        h.relocate(hostname, port, key, fingerprint);
         hosts.save(h);
         if (changed) sessions.closeAllFor(hostId);
     }

@@ -313,4 +313,17 @@ class DemoSandboxTests {
         assertThat(demo.connectionProblem()).contains("unknown command");
         control.script = DemoSandboxTests::created;
     }
+
+    @Test
+    void aSandboxRecordMadeWithAnOldVmAddressIsPointedAtTheCurrentOne() {
+        AppUser user = newDemoUser();
+        Host first = demo.provision(user, "debian13");
+        String current = first.hostname();
+        // As if the record had been made before SHELLOGUE_DEMO_HOST was set: it would point at this server's own loopback.
+        jdbc.update("update host set hostname = '127.0.0.1' where id = ?", first.id());
+        assertThat(hosts.find(first.id()).orElseThrow().hostname()).isEqualTo("127.0.0.1");
+
+        Host again = demo.provision(user, "debian13");
+        assertThat(again.hostname()).isEqualTo(current);
+    }
 }
