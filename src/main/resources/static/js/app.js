@@ -426,7 +426,7 @@ function exportButton(b) {
 
 /** Make the panel live (refresh it regularly). Only the button exists so far: it does nothing yet. */
 function liveButton() {
-  return iconButton('Make this panel live (refreshes regularly) · coming soon', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], { className: 'live-btn' });
+  return iconButton('Make this panel live: re-run the command and redraw it on a timer (coming soon). Any panel can already be pinned to the dashboard.', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], { className: 'live-btn' });
 }
 
 function outputCard(b) {
