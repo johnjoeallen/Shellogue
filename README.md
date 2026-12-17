@@ -61,6 +61,17 @@ Visualisation is off by default, independent of AI, and toggled per conversation
 - Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
 - Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart and Tree buttons or `/chart`, `/table` and `/tree`.
 
+Commands with a visualisation today. The match is on the command's first word, then the output must have the expected shape; otherwise it stays raw text.
+
+| Command | Shown as | Requirements |
+| --- | --- | --- |
+| `df -h` | Capacity bars per mount point, with used, size and free under each, and an arrow for the other columns | The standard table. `df -i` and `df -T` are not recognised. |
+| `free -h` | Memory and swap bars | Any of `-b`, `-k`, `-m`, `-g` or `-h`. |
+| `lsblk -J` | Expandable tree of block devices | Needs the JSON flag. Plain `lsblk` stays text. |
+| `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
+
+Adapters for `ip -j`, `ss` and others are planned. A new one needs a parser in `static/js/parse.js` and a renderer in `static/js/render.js`.
+
 With visualisation off, output stays as raw text and the toolbar offers Raw, Table, Chart, Copy and Pin:
 
 ![Raw df output with a toolbar of Raw, Table, Chart, Copy and Pin, and Visualisation OFF](docs/images/ui-raw-output-toolbar.png)
