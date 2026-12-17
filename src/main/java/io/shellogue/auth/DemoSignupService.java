@@ -117,8 +117,9 @@ public class DemoSignupService {
 
         String link = baseUrl + "/demo/activate?token=" + token;
         String body = "Someone asked for a Shellogue demo with this email address. Open the link to start it:\n\n" + link + "\n\n"
-                + "The link works once and expires in " + linkMinutes + " minutes. Your demo then lasts " + accountLife.toHours()
-                + " hours and is thrown away afterwards, along with anything you made in it. "
+                + "This is a demo of Shellogue, not a hosting service. The link works once and expires in " + linkMinutes
+                + " minutes. Your demo then lasts " + accountLife.toHours()
+                + " hours, after which the machine and everything on it is deleted. "
                 + "If this wasn't you, ignore this email: nothing is created unless the link is used.\n";
         mailQueue.submit(() -> {
             try {

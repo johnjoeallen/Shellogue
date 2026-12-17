@@ -242,4 +242,28 @@ class AuditAndLoginTests {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Chain verified")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("login.success")));
     }
+
+    @Test
+    @org.junit.jupiter.api.Order(50)
+    void aBrowserThatSendsOriginNullStillGetsALinkToTheRightSite() throws Exception {
+        user("ref-gina", "ref-gina@example.com", "gina has a long passphrase", false);
+        int before = mailer.sent.size();
+        // With a no-referrer policy browsers send "Origin: null" on a form post: the page it came from says where we are.
+        mvc.perform(post("/forgot").with(csrf()).header("Origin", "null").header("Referer", "https://app.zone.test/forgot")
+                .param("identifier", "ref-gina").param("kind", "login")).andReturn();
+        assertThat(lastLink(before + 1)).startsWith("https://app.zone.test/login/link?token=");
+
+        // A Referer from a site that is not on the allow-list is not trusted: the configured public address is used.
+        user("ref-hank", "ref-hank@example.com", "hank has a long passphrase", false);
+        before = mailer.sent.size();
+        mvc.perform(post("/forgot").with(csrf()).header("Origin", "null").header("Referer", "https://evil.example/forgot")
+                .param("identifier", "ref-hank").param("kind", "login")).andReturn();
+        assertThat(lastLink(before + 1)).startsWith("https://public.example.test/login/link?token=");
+    }
+
+    @Test
+    @org.junit.jupiter.api.Order(51)
+    void theReferrerPolicyKeepsOriginOnFormPostsButSendsNothingToOtherSites() throws Exception {
+        mvc.perform(get("/login")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Referrer-Policy", "same-origin"));
+    }
 }

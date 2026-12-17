@@ -80,9 +80,32 @@ public class LoginLinkService {
 
     /** Where emailed links point: the browser's own origin when it is allowed, else the configured public URL. */
     public String baseUrl(HttpServletRequest req) {
-        String origin = req.getHeader("Origin");
-        if (origin != null && !origin.isBlank() && originPolicy.checkOrigin(origin) != null) return origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+        String origin = allowed(req.getHeader("Origin"));
+        if (origin != null) return origin;
+        // Some browsers send "Origin: null" for a form post; the page it came from says where the user really is.
+        String referer = req.getHeader("Referer");
+        if (referer != null) {
+            try {
+                var u = java.net.URI.create(referer);
+                if (u.getScheme() != null && u.getHost() != null) {
+                    origin = allowed(u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : ""));
+                    if (origin != null) return origin;
+                }
+            } catch (IllegalArgumentException e) {
+                // an unparseable Referer is simply not used
+            }
+        }
+        if (publicUrl.startsWith("http://localhost")) {
+            log.warn("The link in this email will point at {} because the request carried no allowed Origin or Referer (Origin={}). "
+                    + "Set SHELLOGUE_PUBLIC_URL to this site's address, and list it in SHELLOGUE_ALLOWED_ORIGINS.", publicUrl, req.getHeader("Origin"));
+        }
         return publicUrl;
+    }
+
+    /** The origin without a trailing slash if it is on the allow-list, else null. */
+    private String allowed(String origin) {
+        if (origin == null || origin.isBlank() || originPolicy.checkOrigin(origin) == null) return null;
+        return origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
     }
 
     /** Handles a request for a link. Never reveals whether the account exists. */

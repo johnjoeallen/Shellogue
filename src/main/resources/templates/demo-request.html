@@ -14,7 +14,7 @@
 <body>
   <main>
     <h1>Try Shellogue</h1>
-    <p class="muted">Get a throwaway Linux machine to play with. Enter your email address and we send you a link. Your demo lasts <span th:text="${hours}">24</span> hours and is then thrown away, with anything you made in it.</p>
+    <p class="muted">Shellogue is a browser workspace for working on Linux machines over SSH. This is a demo of Shellogue, not a hosting service: you get a small temporary machine so you can try it out. Enter your email address and we send you a link. Your demo lasts <span th:text="${hours}">24</span> hours, then the machine and everything on it is deleted.</p>
     <div class="alert ok" th:if="${param.sent != null}">If that address can have a demo, a link is on its way. It works once and expires in <span th:text="${minutes}">15</span> minutes. Check your spam folder if it does not arrive.</div>
     <div class="alert warn" th:unless="${mailEnabled}">Email is not set up on this server, so demos cannot be sent.</div>
     <div class="alert warn" th:if="${mailEnabled and full}">All the demo machines are in use right now. Please try again a little later.</div>
@@ -23,7 +23,7 @@
       <input id="email" name="email" type="email" autocomplete="email" autofocus required maxlength="254">
       <button type="submit">Email me a demo link</button>
     </form>
-    <p class="muted">Demo machines have no internet access and nothing on them is kept. We use your address only to send this link.</p>
+    <p class="muted">Demo machines have no internet access and cannot host services or keep anything, so please do not use them for anything beyond trying Shellogue. We use your address only to send this link.</p>
     <p><a th:href="@{/login}">Back to sign in</a></p>
   </main>
 </body>

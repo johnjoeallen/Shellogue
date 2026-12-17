@@ -33,7 +33,9 @@ public class SecurityConfig {
                                 "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
                                         + "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"))
                         .frameOptions(f -> f.deny())
-                        .referrerPolicy(r -> r.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)))
+                        // same-origin, not no-referrer: nothing is sent to other sites, but a form post to this site still carries its Origin,
+                        // which is how a mailed link learns the public address (no-referrer makes browsers send "Origin: null").
+                        .referrerPolicy(r -> r.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN)))
                 .addFilterBefore(new LoginThrottleFilter(throttle), org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new ForcePasswordChangeFilter(users), AnonymousAuthenticationFilter.class);
         return http.build();
