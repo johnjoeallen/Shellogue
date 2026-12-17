@@ -252,11 +252,43 @@ function blockBody(b) {
   }
 }
 
+/** A small icon-only button for the corner of a panel. `paths` are SVG path data strings. */
+function iconButton(label, paths, { onclick, on = false, pressed, fill = false, className = '', disabled = false } = {}) {
+  const icon = s('svg', { viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': 'true', fill: fill ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    ...paths.map((d) => s('path', { d })));
+  return h('button', {
+    class: ('icon-btn ' + className + (on ? ' on' : '')).trim(), type: 'button', title: label, 'aria-label': label,
+    ...(pressed === undefined ? {} : { 'aria-pressed': pressed ? 'true' : 'false' }),
+    onclick: (e) => { e.stopPropagation(); if (onclick) onclick(e); },
+  }, icon);
+}
+
 function pinButton(b) {
   const on = state.pins.some((p) => p.block === b);
-  const icon = s('svg', { viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': 'true', fill: on ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
-    s('path', { d: 'M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z' }), s('path', { d: 'M12 14v7' }));
-  return h('button', { class: 'pin-btn' + (on ? ' on' : ''), title: on ? 'Unpin from dashboard' : 'Pin to dashboard', 'aria-label': on ? 'Unpin from dashboard' : 'Pin to dashboard', 'aria-pressed': on ? 'true' : 'false', onclick: (e) => { e.stopPropagation(); pin(b); } }, icon);
+  const label = on ? 'Unpin from dashboard' : 'Pin to dashboard';
+  return iconButton(label, ['M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z', 'M12 14v7'], { className: 'pin-btn', on, pressed: on, fill: on, onclick: () => pin(b) });
+}
+
+function copyButton(b) {
+  return iconButton('Copy output', ['M9 9h11v11H9z', 'M5 15V4h11'], {
+    className: 'copy-btn',
+    onclick: (e) => {
+      navigator.clipboard?.writeText(b.raw);
+      const btn = e.currentTarget;
+      btn.classList.add('done');
+      btn.title = 'Copied';
+      setTimeout(() => { btn.classList.remove('done'); btn.title = 'Copy output'; }, 1200);
+    },
+  });
+}
+
+function exportButton(b) {
+  return iconButton('Export as CSV', ['M12 4v11', 'M8 11l4 4 4-4', 'M5 20h14'], { className: 'export-btn', onclick: () => exportCsv(b) });
+}
+
+/** Make the panel live (refresh it regularly). Only the button exists so far: it does nothing yet. */
+function liveButton() {
+  return iconButton('Make this panel live (refreshes regularly) · coming soon', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], { className: 'live-btn' });
 }
 
 function outputCard(b) {
@@ -274,14 +306,12 @@ function outputCard(b) {
     class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : ''),
     onclick: () => { if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); } },
   },
-  offerVisual && !b.running ? pinButton(b) : null,
+  !b.running ? h('div', { class: 'panel-actions' }, offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null) : null,
   h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur),
   showTitle ? h('h3', { text: b.dataset.title }) : null,
   h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
-  b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
+  b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : !offerVisual ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
     ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && ((v === 'chart' && b.dataset?.adapter !== 'ps' && b.dataset?.kind !== 'tree') || (v === 'tree') || (v === 'table' && b.dataset?.adapter === 'ps'))) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
-    h('button', { class: 'chip', text: 'Copy', onclick: (e) => { e.stopPropagation(); navigator.clipboard?.writeText(b.raw); } }),
-    offerVisual && b.dataset.kind === 'table' ? h('button', { class: 'chip', text: 'Export', onclick: (e) => { e.stopPropagation(); exportCsv(b); } }) : null,
     offerVisual ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
   ));
 }

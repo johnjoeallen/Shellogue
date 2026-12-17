@@ -22,3 +22,5 @@ table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; }
 a { color: #9ec2ff; }
+h1.brand-title { display: flex; align-items: center; gap: 10px; }
+h1.brand-title img { flex: none; }

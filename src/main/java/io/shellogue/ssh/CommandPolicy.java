@@ -34,7 +34,7 @@ public class CommandPolicy {
 
     public CommandPolicy(
             @Value("${shellogue.commands.restrict:true}") boolean enabled,
-            @Value("${shellogue.commands.allowed:ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk}") String allowed) {
+            @Value("${shellogue.commands.allowed:ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd}") String allowed) {
         this.enabled = enabled;
         this.allowed = new LinkedHashSet<>(Arrays.stream(allowed.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());
     }

@@ -18,7 +18,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 public class ForcePasswordChangeFilter extends OncePerRequestFilter {
 
-    private static final Set<String> ALLOWED = Set.of("/account", "/logout", "/error", "/api/version", "/favicon.ico");
+    private static final Set<String> ALLOWED = Set.of("/account", "/logout", "/error", "/api/version", "/favicon.ico", "/favicon.svg",
+            "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/logo.svg", "/site.webmanifest");
 
     private final AppUserRepository users;
 

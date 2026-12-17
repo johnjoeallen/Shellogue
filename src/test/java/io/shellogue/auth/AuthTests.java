@@ -70,6 +70,10 @@ class AuthTests {
         mvc.perform(get("/api/me")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/login")).andExpect(status().isOk());
         mvc.perform(get("/api/version")).andExpect(status().isOk());
+        // The logo and icons are public, so the sign-in page and browser tabs can show them.
+        for (String asset : new String[] {"/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/logo.svg", "/site.webmanifest"}) {
+            mvc.perform(get(asset)).andExpect(status().isOk());
+        }
     }
 
     @Test

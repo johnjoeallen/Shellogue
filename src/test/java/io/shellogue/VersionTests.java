@@ -21,6 +21,15 @@ class VersionTests {
     }
 
     @Test
+    void aPreviewVersionChangesWithEveryPushButReleasesAndDevDeploysDoNot() {
+        String sha = "a09364be1f2c3d4e5f60718293a4b5c6d7e8f901";
+        assertThat(new Version(provider(null), "pr-2", sha).value()).isEqualTo("pr-2-a09364b");
+        assertThat(new Version(provider(null), "pr-2", "").value()).isEqualTo("pr-2");
+        assertThat(new Version(provider(null), "1.2.3", sha).value()).isEqualTo("1.2.3");
+        assertThat(new Version(provider(null), "main-abc123def456", sha).value()).isEqualTo("main-abc123def456");
+    }
+
+    @Test
     void fallsBackToBuildInfoThenDev() {
         var p = new Properties();
         p.setProperty("version", "0.1.0-SNAPSHOT");

@@ -13,6 +13,9 @@ WORKDIR /app
 # preview.
 ARG VERSION=
 ENV APP_VERSION=$VERSION
+# The commit, so a preview (whose version is always pr-<n>) still changes with every push.
+ARG GIT_SHA=
+ENV APP_GIT_SHA=$GIT_SHA
 COPY --from=build /build/target/app.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

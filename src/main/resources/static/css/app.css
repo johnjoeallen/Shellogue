@@ -20,7 +20,8 @@ body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .sidebar { background: var(--side); padding: 18px 12px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 #nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .brand, .who { flex: none; }
-.brand { font-size: 20px; font-weight: 700; padding: 0 8px 14px; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; padding: 0 8px 14px; }
+.brand img { flex: none; }
 .nav-title { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 14px 8px 6px; }
 .nav-item { text-decoration: none; color: inherit; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; }
 .nav-item:hover { background: rgba(255,255,255,.05); }
@@ -45,9 +46,12 @@ body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .bubble-ai { background: #25465a; }
 .card { background: var(--panel); border-radius: 12px; padding: 14px 16px; width: 100%; border: 1px solid transparent; }
 .output { position: relative; }
-.pin-btn { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: var(--muted); padding: 4px; border-radius: 6px; line-height: 0; }
-.pin-btn:hover { color: var(--text); background: var(--panel-2); }
-.pin-btn.on { color: var(--accent); }
+.panel-actions { position: absolute; top: 8px; right: 10px; display: flex; gap: 2px; }
+.output .meta { padding-right: 130px; }
+.icon-btn { background: none; border: 0; color: var(--muted); padding: 5px; border-radius: 6px; line-height: 0; }
+.icon-btn:hover, .icon-btn:focus-visible { color: var(--text); background: var(--panel-2); }
+.icon-btn.on, .pin-btn.on { color: var(--accent); }
+.icon-btn.done { color: var(--teal); }
 .card h3 { margin: 4px 0 10px; font-size: 16px; }
 .card h4 { margin: 18px 0 6px; font-size: 13px; }
 .card p { margin: 6px 0; }

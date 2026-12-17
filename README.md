@@ -1,3 +1,5 @@
+<p align="center"><img src="src/main/resources/static/logo.svg" alt="Shellogue" width="360"></p>
+
 # Shellogue
 
 Beyond the command line. Command. Converse. Visualise.
@@ -177,7 +179,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
 | Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
 | Restrict browser commands to the safe list (temporary, global) | `SHELLOGUE_RESTRICT_COMMANDS` | `true` |
-| Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk` |
+| Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |
 | Failed sign-ins per account / per address before sign-in locks, and the window | `SHELLOGUE_LOGIN_MAX_FAILURES`, `_MAX_FAILURES_PER_IP`, `_WINDOW_MINUTES` | `5`, `20`, `15` |
 | SMTP for emailed sign-in and reset links (blank host: off) | `SHELLOGUE_SMTP_HOST`, `_PORT`, `_STARTTLS`, `_FROM` | unset, `587`, `true`, the username |
 | SMTP credentials (Ignition secrets, never `.env`) | `SHELLOGUE_SMTP_USERNAME`, `SHELLOGUE_SMTP_PASSWORD` | unset |
