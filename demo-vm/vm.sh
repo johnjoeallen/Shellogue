@@ -12,6 +12,8 @@
 # the guest on 127.0.0.1 (SSH on 2200, sandboxes on 22000-22039), which is where a Shellogue on this machine connects.
 # To let a Shellogue on ANOTHER machine use it, also listen on this machine's LAN address:
 #   SHELLOGUE_VM_BIND=10.0.0.160 demo-vm/vm.sh start
+# which also needs the VM built with a route back to that network (once, when you build it):
+#   SHELLOGUE_VM_CLIENT_NET=10.0.0.0/24 demo-vm/vm.sh build
 # and allow only that Shellogue to reach those ports (see docs/running-a-demo.md); the guest itself still reaches nothing. Shellogue's egress policy blocks loopback by default, so run it with SHELLOGUE_ALLOW_LOOPBACK=true.
 # On a server, use a bridge instead (see docs/running-a-demo.md).
 set -euo pipefail
@@ -26,6 +28,7 @@ SSH_PORT=2200
 PORT_MIN=22000
 PORT_MAX=22039
 GUEST_IP=10.0.2.15   # the fixed address QEMU's user-mode network gives the guest
+CLIENT_NET="${SHELLOGUE_VM_CLIENT_NET:-}"   # build time: the network a remote Shellogue connects from, e.g. 10.0.0.0/24
 BIND="${SHELLOGUE_VM_BIND:-}"   # optional extra address (this machine's LAN address) the forwarded ports also listen on
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -68,11 +71,13 @@ cmd_build() {
     cp "$STATE/base.qcow2" "$STATE/disk.qcow2"
     qemu-img resize -q "$STATE/disk.qcow2" "$DISK"
 
+    [[ -z "$CLIENT_NET" || "$CLIENT_NET" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] \
+        || die "SHELLOGUE_VM_CLIENT_NET must look like 10.0.0.0/24"
     local pub wrapper conf
     pub="$(cat "$STATE/operator.pub")"
     wrapper="$(base64 -w0 "$HERE/shellogue-sandbox")"
     conf="$(printf 'BIND=%s\nPORT_MIN=%s\nPORT_MAX=%s\nMAX_CONTAINERS=20\nMAX_LIFETIME_SECONDS=14400\nIMAGE_debian13=localhost/shellogue-demo:debian13\nIMAGE_ubuntu24=localhost/shellogue-demo:ubuntu24\n' "$GUEST_IP" "$PORT_MIN" "$PORT_MAX" | base64 -w0)"
-    sed -e "s|@OPERATOR_KEY@|$pub|" -e "s|@WRAPPER_B64@|$wrapper|" -e "s|@CONF_B64@|$conf|" \
+    sed -e "s|@OPERATOR_KEY@|$pub|" -e "s|@WRAPPER_B64@|$wrapper|" -e "s|@CONF_B64@|$conf|" -e "s|@RETURN_ROUTE@|$CLIENT_NET|" \
         "$HERE/cloud-init.yaml" > "$STATE/user-data"
     printf 'instance-id: shellogue-sandbox-%s\nlocal-hostname: shellogue-sandbox\n' "$(date +%s)" > "$STATE/meta-data"
     cloud-localds "$STATE/seed.iso" "$STATE/user-data" "$STATE/meta-data"

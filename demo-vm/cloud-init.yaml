@@ -50,6 +50,29 @@ write_files:
           meta skuid 1000 oifname != "lo" ct state new drop
         }
       }
+  # A client on another machine (Shellogue on spitfire) reaches the VM through a forward bound to the LAN address. QEMU then
+  # shows the guest the client's real address, and the guest needs a route back to it or it drops the handshake. Loopback
+  # forwards arrive from 10.0.2.2 and need nothing. Only the one network named at build time (SHELLOGUE_VM_CLIENT_NET) gets
+  # a route, through the QEMU gateway; there is still no default route, and QEMU's restrict=yes drops anything outbound.
+  - path: /etc/shellogue-return-route
+    owner: root:root
+    permissions: "0644"
+    content: "@RETURN_ROUTE@"
+  - path: /etc/systemd/system/shellogue-return-route.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Route replies to the network Shellogue connects from
+      ConditionFileNotEmpty=/etc/shellogue-return-route
+      Wants=network-online.target
+      After=network-online.target
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/bin/sh -c 'ip route replace "$(cat /etc/shellogue-return-route)" via 10.0.2.2'
+      [Install]
+      WantedBy=multi-user.target
   - path: /etc/sysctl.d/90-shellogue-sandbox.conf
     owner: root:root
     permissions: "0644"
@@ -94,7 +117,7 @@ runcmd:
   - sysctl --system
   - loginctl enable-linger sandbox
   - systemctl daemon-reload
-  - systemctl enable nftables shellogue-sandbox-reap.timer
+  - systemctl enable nftables shellogue-sandbox-reap.timer shellogue-return-route.service
   - passwd -l root || true
 
 power_state:

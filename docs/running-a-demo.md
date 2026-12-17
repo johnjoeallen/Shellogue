@@ -100,11 +100,20 @@ The Containerfile works for any Debian-family base with `openssh-server`, `sudo`
 The VM listens only on this machine's loopback by default. To let a Shellogue elsewhere use it, also listen on this
 machine's LAN address and let only that Shellogue in:
 
-1. Restart the VM listening on the LAN address (the disk and images are kept):
+1. Build the VM with a route back to the network Shellogue connects from, then start it listening on the LAN address.
+   A connection that arrives on the LAN address shows the guest the client's real address (10.0.0.138), and a guest with
+   no route back to it silently drops the handshake: the symptom is "timed out waiting for the host key". Loopback
+   connections arrive from QEMU's own gateway and need nothing. Only that one network gets a route, through QEMU's gateway;
+   the guest still has no default route and QEMU still drops everything it tries to send out. Rebuilding replaces the VM
+   disk, so reload the images afterwards:
 
    ```
    demo-vm/vm.sh stop
+   demo-vm/vm.sh destroy
+   SHELLOGUE_VM_CLIENT_NET=10.0.0.0/24 demo-vm/vm.sh build
    SHELLOGUE_VM_BIND=10.0.0.160 demo-vm/vm.sh start     # tornado's address
+   demo-vm/vm.sh load-images
+   demo-vm/vm.sh host-key                                # changed: copy it into .env as SHELLOGUE_DEMO_CONTROL_HOST_KEY
    demo-vm/vm.sh status                                  # shows "also listening on 10.0.0.160:2200"
    ```
 
