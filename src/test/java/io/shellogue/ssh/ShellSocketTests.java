@@ -79,6 +79,7 @@ class ShellSocketTests {
     @Autowired SshConnector connector;
     @Autowired ConversationRepository conversations;
     @Autowired AccountService accounts;
+    @Autowired io.shellogue.auth.AuditService audit;
 
     private final JsonMapper json = JsonMapper.builder().build();
     private final CookieManager cookies = new CookieManager();
@@ -147,6 +148,10 @@ class ShellSocketTests {
         JsonNode end = next(in, "end");
         assertThat(end.path("exit").asInt()).isZero();
         assertThat(end.path("cwd").asString()).isEqualTo("/tmp");
+        // The shell opening and the command, with its exact text, are in the audit log.
+        var events = audit.recent(50, null);
+        assertThat(events).anyMatch(e -> e.actor().equals("carol") && e.action().equals("shell.open") && e.target().equals("tester@harness"));
+        assertThat(events).anyMatch(e -> e.actor().equals("carol") && e.action().equals("command.run") && e.detail().equals("cd /tmp && echo hi") && e.target().equals("tester@harness"));
 
         // Someone else's conversation id is refused on every message, not just at connect time.
         ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", UUID.randomUUID().toString(), "id", "2", "cmd", "echo no")), true);

@@ -13,10 +13,10 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, AppUserRepository users) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, AppUserRepository users, LoginEvents events, LoginThrottle throttle) throws Exception {
         http
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health/**", "/error", "/login", "/api/version", "/css/pages.css", "/favicon.ico").permitAll()
+                        .requestMatchers("/actuator/health/**", "/error", "/login", "/forgot", "/login/link", "/password/reset", "/api/version", "/css/pages.css", "/favicon.ico").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .formLogin(form -> form
@@ -24,15 +24,17 @@ public class SecurityConfig {
                         .loginProcessingUrl("/login")
                         .usernameParameter("username")
                         .passwordParameter("password")
-                        .defaultSuccessUrl("/", true)
-                        .failureUrl("/login?error"))
-                .logout(out -> out.logoutUrl("/logout").logoutSuccessUrl("/login?out"))
+                        .successHandler(events)
+                        .failureHandler(events))
+                .logout(out -> out.logoutUrl("/logout").logoutSuccessUrl("/login?out").addLogoutHandler(events))
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .headers(h -> h
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
                                         + "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"))
-                        .frameOptions(f -> f.deny()))
+                        .frameOptions(f -> f.deny())
+                        .referrerPolicy(r -> r.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)))
+                .addFilterBefore(new LoginThrottleFilter(throttle), org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new ForcePasswordChangeFilter(users), AnonymousAuthenticationFilter.class);
         return http.build();
     }

@@ -33,10 +33,12 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
     private final CommandPolicy policy;
+    private final io.shellogue.auth.AuditService audit;
 
-    ShellSocketHandler(ShellSessions sessions, CommandPolicy policy) {
+    ShellSocketHandler(ShellSessions sessions, CommandPolicy policy, io.shellogue.auth.AuditService audit) {
         this.sessions = sessions;
         this.policy = policy;
+        this.audit = audit;
     }
 
     @Override
@@ -60,17 +62,29 @@ public class ShellSocketHandler extends TextWebSocketHandler {
         String type = m.path("t").asString("");
         String conv = m.path("conv").asString("");
         String id = m.path("id").asString("");
+        String ip = io.shellogue.auth.ClientIp.pick(raw.getHandshakeHeaders().getFirst("X-Forwarded-For"),
+                raw.getRemoteAddress() instanceof java.net.InetSocketAddress a && a.getAddress() != null ? a.getAddress().getHostAddress() : "");
         workers.submit(() -> {
+            ShellSession current = null;
             try {
                 ShellSession s = sessions.forUser(user, UUID.fromString(conv));
+                current = s;
                 switch (type) {
                     case "attach" -> {
                         boolean fresh = s.ensureOpen();
+                        if (fresh) audit.record(user, "shell.open", s.account() + "@" + s.host().name(), "conversation " + conv, ip);
                         send(out, java.util.Map.of("t", "attached", "conv", conv, "fresh", fresh, "cwd", s.cwd()));
                     }
                     case "run" -> {
                         String cmd = m.path("cmd").asString("");
-                        policy.check(cmd);
+                        try {
+                            policy.check(cmd);
+                        } catch (IllegalArgumentException refused) {
+                            audit.record(user, "command.refused", s.account() + "@" + s.host().name(), cmd, ip);
+                            throw refused;
+                        }
+                        // Written before the command runs: if the audit log cannot be written, the command does not run.
+                        audit.record(user, "command.run", s.account() + "@" + s.host().name(), cmd, ip);
                         s.execute(cmd, new ShellSession.Listener() {
                         @Override public void output(String text) {
                             for (int i = 0; i < text.length(); i += CHUNK) {
@@ -82,10 +96,14 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         }
                         });
                     }
-                    case "interrupt" -> s.interrupt();
+                    case "interrupt" -> {
+                        audit.record(user, "command.interrupt", s.account() + "@" + s.host().name(), "", ip);
+                        s.interrupt();
+                    }
                     default -> send(out, java.util.Map.of("t", "error", "conv", conv, "id", id, "message", "Unknown message."));
                 }
             } catch (SshFailure e) {
+                if (current != null) audit.recordQuietly(user, "shell.failed", current.account() + "@" + current.host().name(), e.kind().name() + ": " + e.getMessage(), ip);
                 send(out, java.util.Map.of("t", "error", "conv", conv, "id", id, "kind", e.kind().name(), "message", e.getMessage()));
             } catch (IllegalArgumentException | IllegalStateException e) {
                 send(out, java.util.Map.of("t", "error", "conv", conv, "id", id, "message", e.getMessage() == null ? "Request refused." : e.getMessage()));

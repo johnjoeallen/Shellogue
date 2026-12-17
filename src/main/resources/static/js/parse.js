@@ -28,15 +28,34 @@ function parseDf(raw, cmd) {
   };
 }
 
+/** The unit `free` printed in, from its options: bytes -b, KiB by default and -k, MiB -m, GiB -g, TiB --tebi, or "human" for -h. */
+function freeUnit(cmd) {
+  const opts = cmd.trim().split(/\s+/).slice(1);
+  let unit = 1024; // KiB: what plain `free` prints
+  let human = false;
+  for (const o of opts) {
+    if (o === '--human' || /^-[a-z]*h[a-z]*$/.test(o)) human = true;
+    if (o === '-b' || o === '--bytes') unit = 1;
+    else if (o === '-k' || o === '--kibi' || o === '--kilo') unit = 1024;
+    else if (o === '-m' || o === '--mebi' || o === '--mega') unit = 1024 ** 2;
+    else if (o === '-g' || o === '--gibi' || o === '--giga') unit = 1024 ** 3;
+    else if (o === '--tebi' || o === '--tera') unit = 1024 ** 4;
+    else if (/^-[a-z]+$/.test(o)) { // combined flags such as -wm or -bs
+      for (const ch of o.slice(1)) unit = ch === 'b' ? 1 : ch === 'k' ? 1024 : ch === 'm' ? 1024 ** 2 : ch === 'g' ? 1024 ** 3 : unit;
+    }
+  }
+  return { unit, human };
+}
+
 function parseFree(raw, cmd) {
   const lines = raw.trim().split('\n');
   const head = lines[0].trim().split(/\s+/);
   const mem = lines.find((l) => l.startsWith('Mem:'));
   if (!mem || head[0] !== 'total') return null;
-  const unit = /\s-g\b/.test(cmd) ? 1024 ** 3 : /\s-k\b/.test(cmd) ? 1024 : 1024 ** 2; // free -m is the default demo unit
-  const vals = mem.trim().split(/\s+/).slice(1).map(Number);
-  if (vals.length !== head.length || vals.some(Number.isNaN)) return null;
-  const rec = Object.fromEntries(head.map((n, i) => [n, vals[i] * unit]));
+  const { unit, human } = freeUnit(cmd);
+  const vals = mem.trim().split(/\s+/).slice(1).map((v) => (human ? (/[A-Za-z]$|^0$/.test(v) ? parseSize(v) : null) : Number(v) * unit));
+  if (vals.length !== head.length || vals.some((v) => v === null || Number.isNaN(v))) return null;
+  const rec = Object.fromEntries(head.map((n, i) => [n, vals[i]]));
   if (rec.total === undefined || rec.used === undefined || rec.available === undefined) return null;
   return {
     kind: 'table', adapter: 'free', title: 'Memory allocation', source: cmd,

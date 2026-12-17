@@ -9,7 +9,7 @@
 <body>
   <main class="wide">
     <h1>Users</h1>
-    <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/hosts}">Hosts</a></p>
+    <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/hosts}">Hosts</a> · <a th:href="@{/admin/audit}">Audit log</a></p>
     <div class="alert warn" th:if="${admins < 2}">Only one administrator account exists. Create a second administrator so access can be recovered if this one is lost.</div>
     <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
     <div class="alert ok" th:if="${createdPassword != null}">

@@ -31,13 +31,19 @@ public class AdminHostsController {
     private final SshConnector connector;
     private final AppUserRepository users;
     private final AccessProvisioner provisioner;
+    private final io.shellogue.auth.AuditService audit;
 
-    AdminHostsController(HostService hosts, SshConnector connector, AppUserRepository users, AccessProvisioner provisioner) {
+    AdminHostsController(HostService hosts, SshConnector connector, AppUserRepository users, AccessProvisioner provisioner,
+                         io.shellogue.auth.AuditService audit) {
+        this.audit = audit;
         this.hosts = hosts;
         this.connector = connector;
         this.users = users;
         this.provisioner = provisioner;
     }
+
+    private String hostName(UUID id) { return hosts.find(id).map(Host::name).orElse(id.toString()); }
+    private String userName(UUID id) { return users.findById(id).map(AppUser::username).orElse(id.toString()); }
 
     private AppUser admin(Principal p) {
         return users.findByUsernameIgnoreCase(p.getName()).orElseThrow();
@@ -51,13 +57,14 @@ public class AdminHostsController {
 
     /** Step 1 of adding a host: fetch the key the host presents so the administrator can check its fingerprint. */
     @PostMapping("/admin/hosts/scan")
-    String scan(Model m, @RequestParam String name, @RequestParam String hostname,
+    String scan(Model m, Principal p, @RequestParam String name, @RequestParam String hostname,
                 @RequestParam(defaultValue = "22") int port, @RequestParam(defaultValue = "") String management) {
         try {
             String mgmt = HostService.blankToNull(management);
             HostService.validate(name.strip().toLowerCase(), hostname.strip(), port, mgmt);
             // The key is exchanged before login, so the user name here is only a label.
             var s = connector.scan(hostname.strip(), port, mgmt == null ? "shellogue" : mgmt);
+            audit.record(p.getName(), "host.scan", name.strip().toLowerCase(), hostname.strip() + ":" + port);
             m.addAttribute("mode", "add");
             m.addAttribute("name", name.strip().toLowerCase());
             m.addAttribute("hostname", hostname.strip());
@@ -74,10 +81,11 @@ public class AdminHostsController {
 
     /** Step 2: the administrator confirms the fingerprint, which pins the key. */
     @PostMapping("/admin/hosts")
-    String add(Model m, @RequestParam String name, @RequestParam String hostname, @RequestParam int port,
+    String add(Model m, Principal p, @RequestParam String name, @RequestParam String hostname, @RequestParam int port,
                @RequestParam(defaultValue = "") String management, @RequestParam String key, @RequestParam String fingerprint) {
         try {
             Host h = hosts.add(name, hostname, port, management, key, fingerprint);
+            audit.record(p.getName(), "host.add", h.name(), hostname + ":" + port + " key " + fingerprint + (management.isBlank() ? "" : " management " + management));
             return "redirect:/admin/hosts/" + h.id();
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
@@ -113,6 +121,7 @@ public class AdminHostsController {
     String addAccount(@PathVariable UUID id, @RequestParam String account, Principal p, Model m, RedirectAttributes flash) {
         try {
             hosts.addAccount(id, account);
+            audit.record(p.getName(), "host.account.add", hostName(id), account);
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
             return page(id, p, m);
@@ -126,6 +135,7 @@ public class AdminHostsController {
         for (var g : hosts.grants(id)) if (g.account().equals(account)) hosts.revoke(id, g.userId(), account);
         reinstall(id, p, flash);
         hosts.removeAccount(id, account);
+        audit.record(p.getName(), "host.account.remove", hostName(id), account);
         return "redirect:/admin/hosts/" + id;
     }
 
@@ -133,6 +143,7 @@ public class AdminHostsController {
     String management(@PathVariable UUID id, @RequestParam(defaultValue = "") String account, Principal p, Model m) {
         try {
             hosts.setManagementAccount(id, account);
+            audit.record(p.getName(), "host.management.set", hostName(id), account.isBlank() ? "(none)" : account);
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
             return page(id, p, m);
@@ -149,7 +160,10 @@ public class AdminHostsController {
             return page(id, p, m);
         }
         try {
-            for (String a : account) hosts.grant(id, userId, a);
+            for (String a : account) {
+                hosts.grant(id, userId, a);
+                audit.record(p.getName(), "access.grant", hostName(id), userName(userId) + " as " + a);
+            }
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
             return page(id, p, m);
@@ -161,6 +175,7 @@ public class AdminHostsController {
     @PostMapping("/admin/hosts/{id}/revoke")
     String revoke(@PathVariable UUID id, @RequestParam UUID userId, @RequestParam String account, Principal p, RedirectAttributes flash) {
         hosts.revoke(id, userId, account);
+        audit.record(p.getName(), "access.revoke", hostName(id), userName(userId) + " as " + account);
         reinstall(id, p, flash);
         return "redirect:/admin/hosts/" + id;
     }
@@ -168,6 +183,7 @@ public class AdminHostsController {
     /** Pushes the current grants to the host's authorized_keys files. */
     @PostMapping("/admin/hosts/{id}/install")
     String install(@PathVariable UUID id, Principal p, RedirectAttributes flash) {
+        audit.record(p.getName(), "host.install-keys", hostName(id), "");
         reinstall(id, p, flash);
         return "redirect:/admin/hosts/" + id;
     }
@@ -191,6 +207,7 @@ public class AdminHostsController {
     ResponseEntity<byte[]> enableManagementScript(@PathVariable UUID id, Principal p) throws java.io.IOException {
         Host h = hosts.find(id).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND));
         if (h.managementAccount() == null) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "This host has no management account.");
+        audit.record(p.getName(), "host.setup-script.download", h.name(), "management account " + h.managementAccount());
         String script = ManagementSetupScript.render(h.name(), h.managementAccount(), connector.adminPublicKey(admin(p).id()), p.getName());
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + ManagementSetupScript.fileName(h.name()) + "\"")
@@ -228,14 +245,17 @@ public class AdminHostsController {
     }
 
     @PostMapping("/admin/hosts/{id}/repin")
-    String repin(@PathVariable UUID id, @RequestParam String key, @RequestParam String fingerprint) {
+    String repin(@PathVariable UUID id, Principal p, @RequestParam String key, @RequestParam String fingerprint) {
         hosts.repin(id, key, fingerprint);
+        audit.record(p.getName(), "host.repin", hostName(id), "new key " + fingerprint);
         return "redirect:/admin/hosts/" + id;
     }
 
     @PostMapping("/admin/hosts/{id}/delete")
-    String delete(@PathVariable UUID id) {
+    String delete(@PathVariable UUID id, Principal p) {
+        String name = hostName(id);
         hosts.delete(id);
+        audit.record(p.getName(), "host.delete", name, "");
         return "redirect:/admin/hosts";
     }
 }

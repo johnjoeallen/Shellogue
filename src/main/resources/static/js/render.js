@@ -8,13 +8,29 @@ export function renderRaw(raw) {
   return h('pre', { class: 'raw', text: raw });
 }
 
+/** A bar row with an arrow at the start of the line that expands the rest of that row's columns. */
+function expandableRow(ds, r, label, cells) {
+  const detail = h('div', { class: 'bar-detail', hidden: true }, ds.columns.map((c) => h('span', { class: 'kv' },
+    h('span', { class: 'k', text: c.name }), h('span', { class: 'v', text: String(fmtCell(r[c.name], c)) }))));
+  const arrow = h('button', {
+    class: 'bar-arrow', type: 'button', 'aria-expanded': 'false', 'aria-label': `Show details for ${label}`, title: 'Show details',
+    onclick: (e) => {
+      e.stopPropagation();
+      const open = detail.hidden;
+      detail.hidden = !open;
+      arrow.setAttribute('aria-expanded', String(open));
+      arrow.title = open ? 'Hide details' : 'Show details';
+    },
+  });
+  return h('div', { class: 'bar-row' }, arrow, ...cells, detail);
+}
+
 export function renderCapacityBars(ds) {
-  return h('div', { class: 'bars' }, ds.rows.map((r) => h('div', { class: 'bar-row' },
+  return h('div', { class: 'bars' }, ds.rows.map((r) => expandableRow(ds, r, r.Mounted, [
     h('span', { class: 'bar-label', text: r.Mounted, title: r.Filesystem }),
     h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${r['Use%']}%`, background: colour(r['Use%']) } })),
     h('span', { class: 'bar-value', text: `${r['Use%']}%` }),
-    h('span', { class: 'bar-detail', text: `${formatBytes(r.Used)} used of ${formatBytes(r.Size)} · ${formatBytes(r.Avail)} free · ${r.Filesystem}` }),
-  )));
+  ])));
 }
 
 export function renderDonut(ds) {
@@ -80,11 +96,11 @@ export function renderBarChart(ds) {
   const column = ds.columns.find((c) => c.name === vc);
   const rows = [...ds.rows].sort((a, b) => b[vc] - a[vc]).slice(0, 12);
   const max = Math.max(...rows.map((r) => r[vc]), 1);
-  return h('div', { class: 'bars' }, rows.map((r) => h('div', { class: 'bar-row' },
-    h('span', { class: 'bar-label', text: r[lc] }),
+  return h('div', { class: 'bars' }, rows.map((r) => expandableRow(ds, r, r[lc], [
+    h('span', { class: 'bar-label', text: r[lc], title: String(r[lc]) }),
     h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${(r[vc] / max) * 100}%`, background: 'var(--blue)' } })),
     h('span', { class: 'bar-value wide', text: fmtCell(r[vc], column) }),
-  )));
+  ])));
 }
 
 /** Line chart over series of 0..100 values. */

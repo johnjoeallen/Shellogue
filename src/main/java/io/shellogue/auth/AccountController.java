@@ -18,10 +18,12 @@ public class AccountController {
 
     private final AppUserRepository users;
     private final AccountService accounts;
+    private final AuditService audit;
 
-    public AccountController(AppUserRepository users, AccountService accounts) {
+    public AccountController(AppUserRepository users, AccountService accounts, AuditService audit) {
         this.users = users;
         this.accounts = accounts;
+        this.audit = audit;
     }
 
     @GetMapping("/login")
@@ -39,7 +41,11 @@ public class AccountController {
                   @RequestParam(defaultValue = "") String next,
                   @RequestParam(defaultValue = "") String confirm) {
         String error = accounts.changeCredentials(p.getName(), current, email, next, confirm);
-        if (error != null) return form(p, m, error);
+        if (error != null) {
+            audit.recordQuietly(p.getName(), "password.change.failed", "", error, ClientIp.of(req));
+            return form(p, m, error);
+        }
+        audit.recordQuietly(p.getName(), "password.change", "", "", ClientIp.of(req));
         req.changeSessionId(); // new credentials: do not keep the old session id
         return "redirect:/";
     }

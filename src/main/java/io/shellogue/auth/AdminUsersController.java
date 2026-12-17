@@ -12,10 +12,12 @@ public class AdminUsersController {
 
     private final AppUserRepository users;
     private final AccountService accounts;
+    private final AuditService audit;
 
-    public AdminUsersController(AppUserRepository users, AccountService accounts) {
+    public AdminUsersController(AppUserRepository users, AccountService accounts, AuditService audit) {
         this.users = users;
         this.accounts = accounts;
+        this.audit = audit;
     }
 
     @GetMapping("/admin/users")
@@ -24,10 +26,11 @@ public class AdminUsersController {
     }
 
     @PostMapping("/admin/users")
-    String create(Model m, @RequestParam String username, @RequestParam String email,
+    String create(Model m, java.security.Principal p, @RequestParam String username, @RequestParam String email,
                   @RequestParam(defaultValue = "false") boolean admin) {
         try {
             var created = accounts.createUser(username, email, admin);
+            audit.record(p.getName(), "user.create", created.user().username(), admin ? "administrator" : "user");
             m.addAttribute("createdName", created.user().username());
             m.addAttribute("createdPassword", created.temporaryPassword());
         } catch (IllegalArgumentException e) {

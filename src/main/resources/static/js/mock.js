@@ -24,8 +24,8 @@ function df(args) {
 
 const FREE = [
   '               total        used        free      shared  buff/cache   available',
-  'Mem:          131072       56320        8192        1024       66560       74752',
-  'Swap:           8192           0        8192',
+  'Mem:       134217728    57671680     8388608     1048576    68157440    76546048',
+  'Swap:       8388608           0     8388608',
 ];
 
 const LSBLK = JSON.stringify({ blockdevices: [

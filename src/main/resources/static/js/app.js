@@ -444,7 +444,7 @@ function renderNav() {
     }, c.title)),
     h('div', { class: 'nav-title', text: 'Workspace' }),
     h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
-    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/users', text: 'Manage users' })] : []),
+    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/users', text: 'Manage users' }), h('a', { class: 'nav-item conv', href: '/admin/audit', text: 'Audit log' })] : []),
     h('button', { class: 'nav-item conv' + (state.view === 'keys' ? ' current' : ''), onclick: () => { state.view = 'keys'; render(); }, text: 'Host configuration (demo)' }),
   );
 }
@@ -473,8 +473,21 @@ function renderComposer() {
       onmousedown: (e) => { e.preventDefault(); input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); input.focus(); },
     }, h('code', { text: '/' + x.name }), h('span', { text: x.summary }), h('small', { text: x.args }))));
   };
+  // Up/Down walk the commands sent in this browser tab (like a shell); your unsent text is kept as the draft.
+  const history = commandHistory();
+  let cursor = history.length;
+  let draft = '';
+  const recall = (delta) => {
+    if (cursor === history.length) draft = input.value;
+    cursor = Math.min(Math.max(cursor + delta, 0), history.length);
+    input.value = cursor === history.length ? draft : history[cursor];
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
   const submit = () => {
     const text = input.value;
+    if (text.trim()) rememberCommand(text);
+    cursor = commandHistory().length;
+    draft = '';
     input.value = '';
     drawPalette();
     if (text.trim()) route(active(), text);
@@ -497,9 +510,29 @@ function renderComposer() {
       const x = list[state.paletteIndex];
       if (list.length && input.value !== '/' + x.name) { input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); if (x.args) return; }
       submit();
+    } else if (e.key === 'ArrowUp' && history.length && cursor > 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !input.value.slice(0, input.selectionStart).includes('\n')) {
+      e.preventDefault();
+      recall(-1);
+    } else if (e.key === 'ArrowDown' && cursor < history.length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !input.value.slice(input.selectionEnd).includes('\n')) {
+      e.preventDefault();
+      recall(1);
     } else if (e.key === 'Escape') { palette.hidden = true; }
   });
   input.focus();
+}
+
+// ---------- command history (this tab only; never stored on the server) ----------
+const HISTORY_KEY = 'shellogue.history';
+const HISTORY_MAX = 200;
+function commandHistory() {
+  try { const v = JSON.parse(sessionStorage.getItem(HISTORY_KEY) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; }
+}
+function rememberCommand(text) {
+  const list = commandHistory();
+  if (list[list.length - 1] !== text) list.push(text);
+  try { sessionStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(-HISTORY_MAX))); } catch { /* storage unavailable: history is just not kept */ }
 }
 
 // ---------- live hosts: real shells over a WebSocket ----------
