@@ -109,7 +109,21 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 
 ### Terminal mode
 
-`/terminal` switches to a conventional terminal view for full-screen programs such as `vim`, `top` and `htop`, on the same SSH session. If a running command prevents a safe switch, it says so rather than starting a replacement shell.
+`/terminal` opens a real terminal for full-screen programs such as `vim`, `top`, `htop` and `nano`: xterm.js in the browser, a pseudo-terminal on the host, with resize, colours and the mouse.
+
+![htop running in the terminal view, with a Close terminal button above it](docs/images/ui-terminal.png)
+
+It is a separate shell on its own SSH connection, started in the conversation's current directory. It does not share the conversation's variables or aliases, stopping a command in the conversation never affects it, and closing it (or reloading the page) stops whatever is running in it. Users can hold five at once. It checks access on every message, so removing a user's access closes it at once.
+
+You rarely need to ask for it. Shellogue notices when a command needs a terminal:
+
+![A prompt saying vi needs a terminal, with Open in terminal and Run here anyway buttons](docs/images/ui-terminal-offer.png)
+
+- **Before running**, a single command such as `vim`, `htop`, `nano`, `tmux` or `python3` with no arguments is not run; you are offered the terminal, or "Run here anyway". Non-interactive forms such as `top -b`, `tmux ls` and `python3 script.py` run normally.
+- **After a failure** that says it needed a terminal ("not a tty", "TERM environment variable not set", "a terminal is required"), you are offered "Run in terminal", and the program's name is remembered for that host so the terminal is offered first next time. Only the name is kept, never its arguments, and shells, interpreters and `sudo`, `git`, `docker` and similar are never remembered. Administrators can review and remove what was learned under *Terminal programs* in the admin pages.
+- **A command that goes quiet** for eight seconds gets a note offering a terminal or Stop.
+
+Nothing is re-run for you. **The audit log records that a terminal was opened and closed, not what was typed or shown in it**, because passwords are typed there; in restricted mode (`SHELLOGUE_RESTRICT_COMMANDS=true`) the terminal is refused. See [ADR 0008](docs/adr/0008-terminal.md).
 
 ### Monitoring and dashboards
 
@@ -161,7 +175,9 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
 - **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
 
-Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept), terminal mode, `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
+Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept), keeping a terminal across a page reload, `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
+
+**Known issue.** Changing `SHELLOGUE_SECRET` makes every stored per-user SSH key unreadable, and the failure looks like "The host refused the key for ... The public key may not be installed". It should say the secret changed, or the application should refuse to start with a clear message. Until it is fixed, keep the secret stable; after a change, each user's new public key has to be installed on their hosts again.
 
 ## Running locally
 
@@ -240,4 +256,4 @@ docs/                              threat model and architecture decision record
 
 ## Stack
 
-Spring Boot 4.2 on Java 25, PostgreSQL with Flyway, Spring Security. Apache MINA SSHD is the candidate SSH library and xterm.js is planned for terminal mode (vendored, not installed through npm).
+Spring Boot 4.2 on Java 25, PostgreSQL with Flyway, Spring Security. Apache MINA SSHD is the SSH library, and xterm.js 6.0.0 provides the terminal view (vendored under `static/vendor/xterm/`, not installed through npm).

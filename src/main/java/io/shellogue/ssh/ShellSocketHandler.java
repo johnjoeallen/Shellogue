@@ -35,10 +35,12 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     private final CommandPolicy policy;
     private final io.shellogue.auth.AuditService audit;
     private final io.shellogue.visual.Visualiser visualiser;
+    private final TerminalPrograms terminalPrograms;
 
     ShellSocketHandler(ShellSessions sessions, CommandPolicy policy, io.shellogue.auth.AuditService audit,
-                       io.shellogue.visual.Visualiser visualiser) {
+                       io.shellogue.visual.Visualiser visualiser, TerminalPrograms terminalPrograms) {
         this.visualiser = visualiser;
+        this.terminalPrograms = terminalPrograms;
         this.sessions = sessions;
         this.policy = policy;
         this.audit = audit;
@@ -86,6 +88,18 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                             audit.record(user, "command.refused", s.account() + "@" + s.host().name(), cmd, ip);
                             throw refused;
                         }
+                        // A full-screen program cannot work here (there is no terminal), so say so instead of running it and
+                        // leaving the user with a hang or a cryptic error. "force" is the user choosing to run it anyway.
+                        if (!m.path("force").asBoolean(false)) {
+                            var call = TerminalNeeds.parse(cmd);
+                            if (call.isPresent()) {
+                                boolean listed = TerminalNeeds.needsTerminal(call.get());
+                                if (listed || terminalPrograms.known(s.host().id(), call.get().program())) {
+                                    send(out, java.util.Map.of("t", "needs-terminal", "conv", conv, "id", id, "program", call.get().program(), "learned", !listed));
+                                    break;
+                                }
+                            }
+                        }
                         // Written before the command runs: if the audit log cannot be written, the command does not run.
                         audit.record(user, "command.run", s.account() + "@" + s.host().name(), cmd, ip);
                         // Kept (up to what the page keeps) so a recipe can turn it into a dataset when the command ends.
@@ -107,6 +121,7 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                             end.put("cwd", cwd); end.put("ms", millis); end.put("note", note == null ? "" : note);
                             var dataset = tooLong[0] ? null : dataset(cmd, captured.toString());
                             if (dataset != null) end.put("dataset", dataset);
+                            if (!tooLong[0]) needsTerminal(cmd, exit, captured.toString(), s, user, ip).ifPresent(n -> end.put("needsTerminal", n));
                             send(out, end);
                         }
                         });
@@ -127,6 +142,28 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                 send(out, java.util.Map.of("t", "error", "conv", conv, "id", id, "message", "Something went wrong."));
             }
         });
+    }
+
+    /**
+     * After a failure whose output says the program needed a terminal: remember that for this host (unless the program is one
+     * whose need depends on how it is called) and tell the page, which offers to open a terminal. Never fails the command.
+     */
+    private java.util.Optional<java.util.Map<String, Object>> needsTerminal(String cmd, int exit, String output, ShellSession s, String user, String ip) {
+        try {
+            var call = TerminalNeeds.parse(cmd);
+            if (call.isEmpty()) return java.util.Optional.empty();
+            var evidence = TerminalNeeds.evidence(exit, output);
+            if (evidence.isEmpty()) return java.util.Optional.empty();
+            String program = call.get().program();
+            boolean learn = TerminalNeeds.learnable(program);
+            if (learn && terminalPrograms.learn(s.host().id(), program, evidence.get())) {
+                audit.recordQuietly(user, "terminal.learned", s.account() + "@" + s.host().name(), program + ": " + evidence.get(), ip);
+            }
+            return java.util.Optional.of(java.util.Map.of("program", program, "evidence", evidence.get(), "learned", learn));
+        } catch (RuntimeException e) {
+            log.debug("terminal detection failed: {}", e.toString());
+            return java.util.Optional.empty();
+        }
     }
 
     /** What a recipe makes of this command's output, or null: then the page just shows the text. Never fails the command. */

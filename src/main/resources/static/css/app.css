@@ -130,6 +130,10 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 
 .terminal { max-width: 920px; margin: 0 auto; }
 .terminal-note { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+.terminal-wrap { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 320px; }
+.terminal-bar .chip { white-space: nowrap; }
+.terminal-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.terminal-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 1px solid var(--line); border-radius: 8px; background: #05080d; }
 .terminal-screen { background: #05080d; border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-height: 320px; white-space: pre-wrap; font-size: 13px; }
 
 .composer { flex: none; padding: 10px 22px 14px; position: relative; max-width: 964px; width: 100%; margin: 0 auto; }

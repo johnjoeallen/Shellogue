@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · terminal programs</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1>Programs that need a terminal</h1>
+    <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/hosts}">Hosts</a> · <a th:href="@{/admin/users}">Users</a> · <a th:href="@{/admin/audit}">Audit log</a></p>
+    <p>When a command fails with a message that says it needed a terminal, Shellogue remembers the program's name for that host and offers the
+      terminal before running it next time. Only the name is kept, never its arguments. If one of these is wrong, remove it: users can also choose
+      "Run here anyway" for any of them. Shells, interpreters and tools with many subcommands (<code>sh</code>, <code>python</code>, <code>sudo</code>,
+      <code>git</code>, <code>docker</code> and so on) are never learned.</p>
+    <p th:if="${entries.isEmpty()}">Nothing has been learned yet.</p>
+    <table th:unless="${entries.isEmpty()}">
+      <thead><tr><th>Host</th><th>Program</th><th>Seen</th><th>Last message</th><th>Last seen</th><th></th></tr></thead>
+      <tbody>
+        <tr th:each="e : ${entries}">
+          <td th:text="${e.hostName()}">host</td>
+          <td><code th:text="${e.program()}">vim</code></td>
+          <td th:text="${e.hits()}">1</td>
+          <td><code th:text="${e.evidence()}">the message</code></td>
+          <td th:text="${#temporals.format(e.lastSeen(), 'yyyy-MM-dd HH:mm')}">when</td>
+          <td>
+            <form method="post" th:action="@{/admin/terminal-programs/{id}/remove(id=${e.id()})}">
+              <button type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

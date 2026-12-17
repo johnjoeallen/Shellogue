@@ -1,0 +1,8 @@
+Vendored, unmodified, from the npm registry (no Node.js or npm needed: the tarballs were downloaded and unpacked).
+
+@xterm/xterm        6.0.0   MIT   lib/xterm.js, css/xterm.css, LICENSE
+@xterm/addon-fit    0.11.0  MIT   lib/addon-fit.js
+
+Integrity (the registry's published sha512 of each tarball) was checked at download.
+To update: download the new tarballs, compare their integrity to the registry, replace these files and update this note.
+Served only to the terminal page (terminal.html), which has its own content security policy.

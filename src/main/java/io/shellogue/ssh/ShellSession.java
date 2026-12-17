@@ -53,6 +53,9 @@ public class ShellSession {
     // The running command, guarded by `this`.
     private Run run;
 
+    // The interactive terminal, if one is open, guarded by `this`. Closed with the session, so revoking access ends it.
+    private TerminalSession terminal;
+
     private static final class Run {
         final String nonce = HexFormat.of().formatHex(randomBytes(16));
         final String start = "@@SHL:S:" + nonce + "@@\n";
@@ -114,6 +117,33 @@ public class ShellSession {
         }
     }
 
+    /**
+     * Opens an interactive terminal for this conversation, replacing any that is open. It is a separate connection and
+     * shell, started in this conversation's working directory.
+     */
+    public synchronized TerminalSession openTerminal(int cols, int rows, TerminalSession.Listener listener) {
+        closeTerminal();
+        ClientSession s = connector.connect(host, account, userId);
+        try {
+            terminal = TerminalSession.open(s, cols, rows, cwd, listener);
+            lastUsed = Instant.now();
+            return terminal;
+        } catch (IOException | RuntimeException e) {
+            throw new SshFailure(SshFailure.Kind.UNREACHABLE, "Could not open a terminal on " + host.name() + ".", e);
+        }
+    }
+
+    public synchronized boolean terminalOpen() { return terminal != null && terminal.isOpen(); }
+
+    public synchronized void closeTerminal() {
+        TerminalSession t = terminal;
+        terminal = null;
+        if (t != null) t.close();
+    }
+
+    /** Counts as use, so a terminal somebody is typing in is not reaped as idle. */
+    public void touch() { lastUsed = Instant.now(); }
+
     /** Starts a command. The listener is told when it ends, however it ends. */
     public synchronized void execute(String command, Listener listener) {
         if (run != null) throw new IllegalStateException("A command is already running in this conversation.");
@@ -149,6 +179,7 @@ public class ShellSession {
 
     public synchronized void close() {
         Run r = run;
+        closeTerminal();
         closeQuietly();
         if (r != null) finish(r, -1, "The session was closed.");
     }

@@ -116,7 +116,7 @@ const handlers = {
   sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
   visual: (c) => { c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); },
-  terminal: (c) => (c.live ? note(c, 'Not available yet', 'Terminal mode is not implemented for live hosts yet.') : (c.terminal = !c.terminal, render())),
+  terminal: (c) => (c.live ? (c.terminal ? closeTerminal(c) : openTerminal(c)) : (c.terminal = !c.terminal, render())),
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
@@ -443,7 +443,46 @@ function renderConversation() {
   else c.blocks.forEach(mountBlock);
 }
 
+/** The real terminal: xterm.js in a frame (see terminal.html), a pseudo-terminal on the host behind it. */
+let terminalFrame = null;
+
+function openTerminal(c, command = '') {
+  c.terminal = true;
+  c.terminalCommand = command;
+  render();
+}
+
+function closeTerminal(c) {
+  c.terminal = false;
+  terminalFrame = null;
+  render();
+  document.getElementById('input')?.focus();
+}
+
+function renderLiveTerminal(c, view) {
+  const frame = h('iframe', { class: 'terminal-frame', src: '/terminal.html', title: `Terminal on ${c.host}` });
+  const close = h('button', { class: 'chip', text: 'Close terminal', onclick: () => closeTerminal(c) });
+  terminalFrame = { frame, conv: c, close };
+  clear(view).append(h('div', { class: 'terminal-wrap' },
+    h('div', { class: 'terminal-bar' },
+      h('span', { class: 'muted', text: `Terminal on ${c.host} · starts in ${c.shell.cwd || 'the home directory'} · a separate shell: this conversation's variables and aliases are not in it. Closing it stops what is running in it.` }),
+      close),
+    frame));
+}
+
+window.addEventListener('message', (e) => {
+  const tf = terminalFrame;
+  if (e.origin !== location.origin || !tf || e.source !== tf.frame.contentWindow) return; // only our own terminal frame
+  const m = e.data;
+  if (!m || typeof m.t !== 'string') return;
+  if (m.t === 'terminal-ready') {
+    e.source.postMessage({ t: 'terminal-open', conv: tf.conv.serverId, command: tf.conv.terminalCommand || '' }, location.origin);
+    tf.conv.terminalCommand = '';
+  } else if (m.t === 'terminal-closed') tf.close.textContent = 'Back to conversation';
+});
+
 function renderTerminal(c, view) {
+  if (c.live) return renderLiveTerminal(c, view);
   const screen = h('pre', { class: 'terminal-screen' });
   const prompt = () => `${USER}@${c.host}:${c.shell.cwd}$ `;
   const text = c.blocks.filter((b) => b.type === 'out').map((b) => `${prompt()}${b.cmd}\n${b.raw}`).join('\n');
@@ -494,6 +533,8 @@ function renderDemoMachines() {
 }
 
 function render() {
+  // A terminal belongs to the screen it is on: leaving it (another conversation, the dashboard) ends it.
+  for (const c of state.conversations) if (c.live && c.terminal && !(state.view === 'conversation' && c === active())) c.terminal = false;
   renderNav();
   updateHeader();
   if (state.view === 'dashboard') renderDashboard();
@@ -577,6 +618,7 @@ function renderComposer() {
   const root = clear(document.getElementById('composer'));
   if (state.view !== 'conversation') return;
   const c = active();
+  if (c.live && c.terminal) return; // keys go to the terminal
   const palette = h('div', { id: 'palette', class: 'palette', role: 'listbox', hidden: true });
   const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
   const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
@@ -702,13 +744,49 @@ function attach(conv) {
   sendMessage({ t: 'attach', conv: conv.serverId }).catch(() => { conv.status = 'disconnected'; updateHeader(); note(conv, 'Not connected', 'Could not reach the Shellogue server.', 'error'); });
 }
 
-function runLive(conv, text) {
-  addBlock(conv, { type: 'cmd', text });
+function runLive(conv, text, force = false) {
+  if (!force) addBlock(conv, { type: 'cmd', text });
   if ([...conv.blocks].some((b) => b.type === 'out' && b.running)) {
     return note(conv, 'A command is already running', 'Wait for it to finish, or type /stop to interrupt it.', 'error');
   }
   const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started: new Date(), running: true, dataset: null, view: 'raw', live: true, truncated: false });
-  sendMessage({ t: 'run', conv: conv.serverId, id: String(block.id), cmd: text }).catch(() => failBlock(block, 'Could not reach the Shellogue server.'));
+  armQuiet(conv, block);
+  sendMessage({ t: 'run', conv: conv.serverId, id: String(block.id), cmd: text, ...(force ? { force: true } : {}) }).catch(() => failBlock(block, 'Could not reach the Shellogue server.'));
+}
+
+// A program that waits for input prints nothing and never ends. If a command has been silent for a while, say what might be going on.
+const QUIET_MS = 8000;
+function armQuiet(conv, block) {
+  clearTimeout(block.quietTimer);
+  if (!block.running || block.hinted) return;
+  block.quietTimer = setTimeout(() => {
+    if (!block.running || block.hinted) return;
+    block.hinted = true;
+    note(conv, 'Still running, nothing printed for a while', () => h('div', {},
+      h('p', { text: 'If it is waiting for you to type something, it needs a terminal: the conversation cannot send keys to a running program. Otherwise it is just slow.' }),
+      h('div', { class: 'toolbar' },
+        h('button', { class: 'chip primary', text: 'Open a terminal', onclick: () => openTerminal(conv) }),
+        h('button', { class: 'chip', text: 'Stop it', onclick: () => interrupt(conv) }))));
+  }, QUIET_MS);
+}
+
+/** This program needs a terminal (or has before). Offer it instead of running it here. */
+function offerTerminal(conv, program, command, learned) {
+  note(conv, `${program} needs a terminal`, () => h('div', {},
+    h('p', { text: learned
+      ? `${program} has failed here before for want of a terminal, so it was not run. Open it in a terminal, or run it here anyway.`
+      : `${program} is an interactive or full-screen program. The conversation has no terminal, so it would fail or wait for keys that never come.` }),
+    h('div', { class: 'toolbar' },
+      h('button', { class: 'chip primary', text: 'Open in terminal', onclick: () => openTerminal(conv, command) }),
+      h('button', { class: 'chip', text: 'Run here anyway', onclick: () => runLive(conv, command, true) }))));
+}
+
+/** It ran and failed in a way that says it needed a terminal. */
+function offerTerminalAfterFailure(conv, info, command) {
+  note(conv, `${info.program} needed a terminal`, () => h('div', {},
+    h('p', {}, 'It failed with: ', h('code', { text: info.evidence })),
+    h('p', { text: info.learned ? 'Shellogue will offer the terminal first next time on this host.' : 'This kind of program does not always need one, so Shellogue will not assume it next time.' }),
+    h('div', { class: 'toolbar' }, h('button', { class: 'chip primary', text: 'Run in terminal', onclick: () => openTerminal(conv, command) }))), 'error');
 }
 
 function interrupt(conv) {
@@ -723,6 +801,7 @@ function scheduleRefresh(block) {
 }
 
 function failBlock(block, message) {
+  clearTimeout(block.quietTimer);
   block.running = false;
   block.exit = -1;
   block.durationMs = performance.now() - block.t0 || 0;
@@ -750,11 +829,23 @@ function onServerMessage(m) {
         if (block.raw.length >= MAX_DISPLAY) { block.raw = block.raw.slice(0, MAX_DISPLAY); block.truncated = true; }
       } else block.truncated = true;
       scheduleRefresh(block);
+      armQuiet(conv, block);
+      break;
+    }
+    case 'needs-terminal': {
+      const block = conv?.blocks.find((b) => String(b.id) === m.id);
+      if (!block) return;
+      clearTimeout(block.quietTimer);
+      conv.blocks.splice(conv.blocks.indexOf(block), 1); // it never ran: no output block
+      mounted.get(block.id)?.remove();
+      mounted.delete(block.id);
+      offerTerminal(conv, m.program, block.cmd, !!m.learned);
       break;
     }
     case 'end': {
       const block = conv?.blocks.find((b) => String(b.id) === m.id);
       if (!block) return;
+      clearTimeout(block.quietTimer);
       block.running = false;
       block.exit = m.exit;
       block.durationMs = m.ms;
@@ -764,6 +855,7 @@ function onServerMessage(m) {
       refreshBlock(block);
       if (block.truncated) note(conv, 'Output truncated in the page', 'Only the first 1 MiB is shown, and it is not stored anywhere else yet.');
       if (m.note) note(conv, m.exit === 130 ? 'Interrupted' : 'Shell note', m.note, m.exit === 130 ? undefined : 'error');
+      if (m.needsTerminal) offerTerminalAfterFailure(conv, m.needsTerminal, block.cmd);
       updateHeader();
       scrollToEnd();
       break;

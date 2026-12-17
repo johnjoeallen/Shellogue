@@ -73,6 +73,11 @@ public class ShellSessions {
         return java.util.Optional.ofNullable(latest);
     }
 
+    /** How many terminals this user has open now. */
+    public long terminalsOpen(UUID userId) {
+        return byConversation.values().stream().filter(s -> s.userId().equals(userId) && s.terminalOpen()).count();
+    }
+
     public boolean exists(UUID conversationId) {
         ShellSession s = byConversation.get(conversationId);
         return s != null && s.attached();

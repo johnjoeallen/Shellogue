@@ -51,6 +51,10 @@ Cannot (by design, tested in Stage 3):
 | Host impersonation | Admin-pinned host keys; changed key blocks | 2 |
 | Forged command markers | Per-command server nonces; exit status untrusted for audit | 4 |
 | Escape-sequence or HTML injection from output | Never render output as HTML; sanitise ANSI | 4 |
+| A terminal as an unaudited way to run anything | Opening and closing are audited before the fact; keystrokes are deliberately not recorded (passwords); refused in restricted mode; access re-checked on every message and the terminal closed when access is removed; at most five per user; ends with its browser connection or after 30 idle minutes | 5 |
+| Weakening the content security policy for xterm.js | Only `terminal.html` allows inline `<style>` elements, scripts stay `'self'` everywhere, the two policies are set per path (never both on one response), the page holds nothing but the terminal and talks to the app only by same-origin `postMessage`; tested | 5 |
+| Terminal output attacking the page | xterm.js is a terminal emulator that draws to the DOM as text, with no clipboard or link add-ons loaded; vendored unmodified and checked against the registry's integrity hash; it runs in its own frame | 5 |
+| Wrongly learned "needs a terminal" entries causing nuisance prompts | Only a non-zero exit plus a recognised message at the end of the output; the program name only, never arguments; shells, interpreters and wrappers never learned; "Run here anyway" on every prompt; administrators can remove entries | 5 |
 | Output executing code in visualisation | Recipes are data run by a small fixed interpreter on the server (no loops, no code, unknown steps rejected at load); datasets are plain data drawn by fixed components that insert text only; every run has time (regex matches included), output, row and depth limits and a failure shows raw text; recipes come from a file on the server, never from users or output | 6 |
 | Path traversal and symlinks in file transfer | Remote permissions respected; explicit tests | 7 |
 | Prompt injection from files and logs | Output untrusted; approval shows the real command | 9 |
