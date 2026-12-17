@@ -50,8 +50,9 @@ function note(conv, title, body, tone) {
 }
 
 // ---------- shell execution ----------
-function runShell(conv, text) {
-  if (conv.live) return runLive(conv, text);
+/** {@code plain}: the command was typed with a leading backslash, so its output is shown as the text it is, never as a document, table or tree. */
+function runShell(conv, text, plain = false) {
+  if (conv.live) return runLive(conv, text, false, plain);
   addBlock(conv, { type: 'cmd', text });
   const host = hostOf(conv.host);
   if (!host || host.state !== 'connected') {
@@ -60,7 +61,7 @@ function runShell(conv, text) {
   }
   const started = new Date();
   const t0 = performance.now();
-  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started, running: true, dataset: null, view: 'raw' });
+  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started, running: true, dataset: null, view: 'raw', plain });
   const { lines, exit } = execute(conv.shell, text);
   let i = 0;
   const timer = setInterval(() => {
@@ -77,6 +78,7 @@ function runShell(conv, text) {
     updateHeader();
     scrollToEnd();
     // The simulated shell has no server behind it, so ask for the dataset; a real shell's arrives with the end message.
+    if (plain) return;
     visualise(csrfHeaders(), text, block.raw).then((ds) => {
       if (!ds) return;
       block.dataset = ds;
@@ -110,7 +112,7 @@ function manual(conv, request, usage) {
 const handlers = {
   help: (c) => note(c, 'Application commands', () => h('div', { class: 'help' }, COMMANDS.map((x) => h('div', { class: 'help-row' },
     h('code', { text: '/' + x.name + (x.args ? ' ' + x.args : '') }), h('span', { text: x.summary }))),
-    h('p', { class: 'muted', text: 'Anything else runs in the remote shell, including inputs such as /usr/bin/java. Prefix with \\ to force a literal shell command, e.g. \\/visual or \\? .' }))),
+    h('p', { class: 'muted', text: 'Anything else runs in the remote shell, including inputs such as /usr/bin/java. Prefix with \\ to force a literal shell command, shown as plain text with no rendering, e.g. \\cat README.md, \\/visual or \\? .' }))),
   hosts: (c) => note(c, 'Authorised hosts', () => h('div', { class: 'help' }, state.hosts.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.live ? 'as ' + x.accounts.join(', ') : x.state}` }))))),
   connect: (c, args) => {
@@ -178,7 +180,7 @@ const handlers = {
 function route(conv, raw) {
   const text = raw.trim();
   if (!text) return;
-  if (text.startsWith('\\')) return runShell(conv, text.slice(1)); // literal-shell escape
+  if (text.startsWith('\\')) return runShell(conv, text.slice(1), true); // literal-shell escape: also no rendering of the output
   if (text.startsWith('?')) return runAi(conv, text.slice(1).trim());
   if (text.startsWith('/')) {
     const [word, ...args] = text.slice(1).split(/\s+/);
@@ -789,12 +791,12 @@ function attach(conv) {
   sendMessage({ t: 'attach', conv: conv.serverId }).catch(() => { conv.status = 'disconnected'; updateHeader(); note(conv, 'Not connected', 'Could not reach the Shellogue server.', 'error'); });
 }
 
-function runLive(conv, text, force = false) {
+function runLive(conv, text, force = false, plain = false) {
   if (!force) addBlock(conv, { type: 'cmd', text });
   if ([...conv.blocks].some((b) => b.type === 'out' && b.running)) {
     return note(conv, 'A command is already running', 'Wait for it to finish, or type /stop to interrupt it.', 'error');
   }
-  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started: new Date(), running: true, dataset: null, view: 'raw', live: true, truncated: false });
+  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started: new Date(), running: true, dataset: null, view: 'raw', live: true, truncated: false, plain });
   armQuiet(conv, block);
   sendMessage({ t: 'run', conv: conv.serverId, id: String(block.id), cmd: text, ...(force ? { force: true } : {}) }).catch(() => failBlock(block, 'Could not reach the Shellogue server.'));
 }
@@ -895,7 +897,7 @@ function onServerMessage(m) {
       block.exit = m.exit;
       block.durationMs = m.ms;
       if (m.cwd) conv.shell.cwd = m.cwd;
-      block.dataset = block.truncated ? null : (m.dataset || null); // made on the server by a recipe, from the same output
+      block.dataset = block.truncated || block.plain ? null : (m.dataset || null); // made on the server by a recipe, from the same output; none for a \\command
       block.view = conv.visual && block.dataset ? 'native' : 'raw';
       refreshBlock(block);
       if (block.truncated) note(conv, 'Output truncated in the page', 'Only the first 1 MiB is shown, and it is not stored anywhere else yet.');

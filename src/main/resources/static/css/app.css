@@ -100,6 +100,16 @@ body.nowrap pre.raw { white-space: pre; overflow-x: auto; }
 
 .tree-row { display: grid; grid-template-columns: 22px minmax(120px, 1fr) minmax(120px, 1fr); align-items: center; padding: 4px 0; }
 .tree-icon { width: 11px; height: 9px; background: var(--blue); border-radius: 2px; display: inline-block; }
+.tree-icon.tree-leaf { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); margin-left: 9px; }
+.tree-tools { display: flex; gap: 6px; margin: 0 0 6px; }
+.tree-children { margin-left: 22px; }
+.tree-children[hidden] { display: none; }
+.tree-row.has-children { cursor: pointer; }
+.tree-toggle { position: relative; width: 22px; height: 22px; padding: 0; background: none; border: 0; border-radius: 4px; color: var(--muted); cursor: pointer; }
+.tree-toggle::before { content: ""; position: absolute; left: 8px; top: 6px; border-left: 6px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; transition: transform .12s; }
+.tree-toggle[aria-expanded="true"]::before { transform: rotate(90deg); left: 7px; }
+.tree-toggle:hover { color: var(--text); }
+.tree-toggle:focus-visible { outline: 2px solid var(--accent); }
 .tree-detail { color: var(--muted); }
 
 .table-wrap { overflow-x: auto; }

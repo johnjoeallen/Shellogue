@@ -67,16 +67,53 @@ export function renderDonut(ds) {
     h('div', { class: 'legend' }, legend('Used', used, 'var(--teal)'), legend('Available', available, 'var(--track)')));
 }
 
+/** Trees up to this many nodes open fully; larger ones open this many levels, so a big JSON file is not a wall of rows. */
+const OPEN_FULLY = 60;
+const OPEN_LEVELS = 2;
+
+/**
+ * A tree whose branches open and close: an arrow on every node that has children (click it, or the row; it is a real
+ * button, so the keyboard works), and Expand all / Collapse all above. Labels and details are inserted as text.
+ */
 export function renderTree(ds) {
-  const rows = [];
-  const walk = (node, depth) => {
-    rows.push(h('div', { class: 'tree-row', style: { paddingLeft: `${depth * 22}px` } },
-      h('span', { class: 'tree-icon', 'aria-hidden': 'true' }), h('span', { class: 'tree-label', text: node.label }),
-      h('span', { class: 'tree-detail', text: node.detail })));
-    node.children.forEach((c) => walk(c, depth + 1));
+  const branches = []; // one function per node with children: set(open)
+  let total = 0;
+  const count = (n) => { total++; n.children.forEach(count); };
+  ds.roots.forEach(count);
+  const openLevels = total <= OPEN_FULLY ? Infinity : OPEN_LEVELS;
+
+  const build = (n, depth) => {
+    const wrap = h('div', { class: 'tree-node' });
+    const row = h('div', { class: 'tree-row' + (n.children.length ? ' has-children' : '') });
+    if (n.children.length) {
+      const button = h('button', { type: 'button', class: 'tree-toggle', 'aria-expanded': 'false' });
+      const box = h('div', { class: 'tree-children' }, n.children.map((c) => build(c, depth + 1)));
+      const set = (open) => {
+        button.setAttribute('aria-expanded', String(open));
+        button.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${n.label}`);
+        box.hidden = !open;
+      };
+      const toggle = () => set(box.hidden);
+      button.addEventListener('click', toggle);
+      row.addEventListener('click', (e) => { if (!e.target.closest('button') && !String(window.getSelection()).length) toggle(); });
+      branches.push(set);
+      set(depth < openLevels);
+      row.append(button);
+      wrap.append(row, box);
+    } else {
+      row.append(h('span', { class: 'tree-icon tree-leaf', 'aria-hidden': 'true' }));
+      wrap.append(row);
+    }
+    row.append(h('span', { class: 'tree-label', text: n.label }), h('span', { class: 'tree-detail', text: n.detail }));
+    return wrap;
   };
-  ds.roots.forEach((r) => walk(r, 0));
-  return h('div', { class: 'tree' }, rows);
+
+  // The nodes are built first: that is what fills in the list of branches the buttons need. They are shown above them.
+  const body = h('div', { class: 'tree' }, ds.roots.map((r) => build(r, 0)));
+  const tools = branches.length === 0 ? null : h('div', { class: 'tree-tools' },
+    h('button', { type: 'button', class: 'chip', text: 'Expand all', onclick: (e) => { e.stopPropagation(); branches.forEach((set) => set(true)); } }),
+    h('button', { type: 'button', class: 'chip', text: 'Collapse all', onclick: (e) => { e.stopPropagation(); branches.forEach((set) => set(false)); } }));
+  return h('div', { class: 'tree-wrap' }, tools, body);
 }
 
 function fmtCell(value, column) {

@@ -30,7 +30,7 @@ The interface resembles a messaging app. Your commands appear on the right and t
 
 - Ordinary commands never touch AI. Registered slash commands are handled locally.
 - Unknown slash input, such as `/usr/bin/java -version`, goes to the shell.
-- A leading `\` forces literal shell execution, for example `\/visual` or `\? `.
+- A leading `\` forces literal shell execution, for example `\/visual` or `\? `. It also turns off rendering for that command: `\cat README.md` or `\df -h` runs normally and shows plain text, with no document, table or chart.
 - Typing `/` opens a searchable palette with help and argument hints. `?` calls the AI only when submitted as a request.
 
 ![The command palette after typing a slash, listing /help, /hosts, /connect, /disconnect, /sessions, /visual, /terminal, /chart and /table](docs/images/ui-command-discovery.png)
@@ -59,6 +59,7 @@ Visualisation is off by default, independent of AI, and toggled per conversation
 - Deterministic **recipes** turn a command's output into a typed dataset. A recipe is a small JSON file: which commands it applies to, a short pipeline of steps, and how to draw the result. The server runs them when a command ends (so they are tested in CI), and the page only draws datasets. See [Visualisation recipes](docs/visualisation-recipes.md).
 - Renderers are native components (capacity bars, a memory donut, device trees, sortable tables, bar charts and live line plots), never generated JavaScript or HTML.
 - Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
+- Trees (device lists, JSON files) open and close: click an arrow or its row, or tab to it and press Enter or Space; Expand all and Collapse all sit above. A tree of up to 60 nodes opens fully; a larger one opens two levels, so a big file is not a wall of rows.
 - Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart, Tree and Document buttons or `/chart`, `/table`, `/tree` and `/render`.
 
 Commands with a visualisation today. The match is on the command's first word, then the output must have the expected shape; otherwise it stays raw text.
@@ -71,7 +72,7 @@ Commands with a visualisation today. The match is on the command's first word, t
 | `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
 | `ip -j addr` (also `link`, `-json`) | Sortable table of interfaces: state, MTU, MAC, first address | Needs the JSON flag. Plain `ip addr` stays text. |
 | `cat`, `bat` / `batcat` or `head -n N` on one `.md` or `.markdown` file | A rendered document: headings, lists, task lists, code, tables, quotes, links | Exactly one file and no other flags (`bat` may have `--plain`, `-p`, `-P`, `--paging=never`, `--color=never`). A pipe, a redirect, several files or `cat -n` stays text, because the text is no longer the file. |
-| the same on a `.json` file | Expandable tree of any JSON | Must parse as JSON. |
+| the same on a `.json` file | Tree of any JSON that opens and closes: an arrow on every object and list, with Expand all and Collapse all | Must parse as JSON. |
 | the same on a `.csv` or `.tsv` file | Sortable table; columns that are all numbers become numbers | Every row must have the same number of fields as the header. |
 
 ![Network interfaces from ip -j addr as a table of interface, state, MTU, MAC and first address](docs/images/ui-network-interfaces.png)

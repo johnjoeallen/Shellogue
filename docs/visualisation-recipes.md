@@ -100,7 +100,7 @@ Within one bundle of short flags (`-bm`), the first rule that matches wins, not 
 | `bars` | One bar per row | `label` and `value` (column names; value must be numeric), `max` (default 100 for percentages, otherwise the largest value), `colour` (`threshold` turns amber, then red, as it fills; default blue), `tooltip` (a column shown on hover) |
 | `donut` | A ring of used against total | `label` and `value` (columns), `total`, `used`, `remaining` (the row labels to take the figures from) |
 | `table` | A sortable table | `sortable`, and optionally `label` and `value`, which enable the Chart button (a bar chart of the largest values) |
-| `tree` | An expandable tree | none |
+| `tree` | A tree whose branches open and close | none. Click an arrow or its row (or use Enter and Space on the arrow); Expand all and Collapse all are above it. A tree of up to 60 nodes opens fully, a larger one opens two levels. |
 | `document` | A formatted document | none; needs a `document` step |
 
 Columns not shown on the line are available under the arrow at the start of each bar. The view may only name columns
