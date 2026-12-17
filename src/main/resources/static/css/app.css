@@ -69,6 +69,7 @@ body.nowrap pre.raw { white-space: pre; overflow-x: auto; }
 .bars { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
 .bar-row { display: grid; grid-template-columns: 90px 1fr 52px; gap: 12px; align-items: center; }
 .bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-detail { grid-column: 1 / -1; margin-top: -6px; font-size: 12px; color: var(--muted, #8a93a3); font-variant-numeric: tabular-nums; }
 .bar-track { background: var(--track); border-radius: 4px; height: 12px; display: block; overflow: hidden; }
 .bar-fill { display: block; height: 100%; border-radius: 4px; }
 .bar-value { text-align: right; font-variant-numeric: tabular-nums; }

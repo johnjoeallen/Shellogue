@@ -13,6 +13,7 @@ export function renderCapacityBars(ds) {
     h('span', { class: 'bar-label', text: r.Mounted, title: r.Filesystem }),
     h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${r['Use%']}%`, background: colour(r['Use%']) } })),
     h('span', { class: 'bar-value', text: `${r['Use%']}%` }),
+    h('span', { class: 'bar-detail', text: `${formatBytes(r.Used)} used of ${formatBytes(r.Size)} · ${formatBytes(r.Avail)} free · ${r.Filesystem}` }),
   )));
 }
 
