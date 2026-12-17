@@ -47,7 +47,7 @@ The build did not follow the order above. The user interface came first (a simul
 **Suggested next steps, in the order I would take them**
 
 0a. Fix the misleading error when `SHELLOGUE_SECRET` changes: stored per-user keys can no longer be decrypted, but the user sees "the host refused the key". Detect it (a key that fails to decrypt) and say so, or refuse to start with a clear message; consider a check value stored with the secret.
-0. ~~The terminal view~~ Done (ADR 0008). Still open there: keeping a terminal across a page reload, several terminals per conversation, and a decision on whether session recording is ever wanted (it is deliberately off).
+0. ~~The terminal view~~ Done (ADR 0008), including several terminals per conversation as tabs that survive a page reload (branch `terminal-tabs`). Still open there: the caps (4 per conversation, 8 per user, 2 per demo account) and the 15-minute unattended timeout are untuned starting points; output alone does not count as activity, so a long build in a background terminal is closed after 30 minutes without typing; and whether session recording is ever wanted (it is deliberately off).
 1. Passkeys and the local-CLI admin bootstrap, so the temporary admin can go (Stage 1).
 2. Persisted output blocks and shell timeouts (Stage 4), since reloading a page currently loses output.
 3. The signer and the request-and-approval flow (Stage 3), which also lets the demo bypass branch on `kind` in the real approval code.
