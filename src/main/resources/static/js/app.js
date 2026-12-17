@@ -134,8 +134,19 @@ const handlers = {
   },
   history: (c, args) => {
     const q = args.join(' ').toLowerCase();
-    const hits = state.conversations.flatMap((x) => x.blocks.filter((b) => b.type === 'cmd' && b.text.toLowerCase().includes(q)).map((b) => `${x.title}: ${b.text}`));
-    note(c, `History${q ? ` matching "${q}"` : ''}`, hits.length ? () => h('div', { class: 'help' }, hits.slice(-20).map((t) => h('div', { class: 'help-row' }, h('code', { text: t })))) : 'No matches.');
+    // Every command that was sent to a shell, with the output it produced (the next 'out' block for the same command).
+    const hits = [];
+    for (const x of state.conversations) {
+      x.blocks.forEach((b, i) => {
+        if (b.type !== 'cmd' || b.app || b.ai || !b.text.toLowerCase().includes(q)) return;
+        const out = x.blocks.slice(i + 1).find((o) => o.type === 'out' || o.type === 'cmd');
+        hits.push({ conv: x, cmd: b.text, out: out && out.type === 'out' && out.cmd === b.text ? out : null });
+      });
+    }
+    const shown = hits.slice(-20);
+    note(c, `History${q ? ` matching "${q}"` : ''}`, shown.length
+      ? () => h('div', { class: 'history' }, shown.map((e) => historyRow(c, e)))
+      : 'No matches.');
   },
   clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
   keys: () => { state.view = 'keys'; render(); },
@@ -154,6 +165,38 @@ function route(conv, raw) {
     if (findCommand(word) && handlers[word]) { addBlock(conv, { type: 'cmd', text, app: true }); return handlers[word](conv, args); }
   }
   runShell(conv, text);
+}
+
+// ---------- /history ----------
+const HISTORY_PREVIEW_LINES = 40;
+
+/**
+ * One command from the history. When it has output, an arrow opens that output nested under it, and "Show again" puts
+ * a copy of it back at the end of this conversation. Nothing is run again.
+ */
+function historyRow(current, e) {
+  const where = e.conv === current ? '' : e.conv.host; // other conversations are told apart by host, never by their title
+  const head = [h('code', { text: e.cmd }), where ? h('span', { class: 'muted', text: ` · ${where}` }) : null];
+  if (!e.out) return h('div', { class: 'history-row' }, h('span', { class: 'bar-arrow-spacer' }), ...head, h('span', { class: 'muted', text: ' · no output' }));
+
+  const lines = e.out.raw.split('\n');
+  const long = lines.length > HISTORY_PREVIEW_LINES;
+  const body = h('div', { class: 'history-out', hidden: true },
+    renderRaw(long ? lines.slice(0, HISTORY_PREVIEW_LINES).join('\n') : e.out.raw),
+    long ? h('div', { class: 'muted', text: `… ${lines.length - HISTORY_PREVIEW_LINES} more lines` }) : null,
+    h('button', { class: 'link', type: 'button', text: 'Show again', title: 'Put this output back at the end of the conversation (the command is not run again)', onclick: () => bringBack(current, e.out) }));
+  const arrow = h('button', { class: 'bar-arrow', type: 'button', 'aria-expanded': 'false', 'aria-label': `Show the output of ${e.cmd}`, onclick: () => {
+    const open = arrow.getAttribute('aria-expanded') !== 'true';
+    arrow.setAttribute('aria-expanded', String(open));
+    body.hidden = !open;
+  } });
+  return h('div', { class: 'history-item' }, h('div', { class: 'history-row' }, arrow, ...head), body);
+}
+
+/** A finished copy of an earlier output, appended to the conversation. */
+function bringBack(conv, out) {
+  addBlock(conv, { type: 'out', cmd: out.cmd, host: out.host, raw: out.raw, exit: out.exit, started: out.started, durationMs: out.durationMs,
+    running: false, dataset: out.dataset, view: 'raw', replay: true });
 }
 
 // ---------- retrospective visualisation ----------
@@ -837,6 +880,18 @@ meReady.then((me) => {
     if (!me) return;
     const who = document.getElementById('who');
     who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));
+    if (me.expiresAt) {
+      // A self-service demo account ends at a fixed time; say how long is left, and keep it current.
+      const left = h('span', { class: 'muted' });
+      const tick = () => {
+        const ms = new Date(me.expiresAt) - Date.now();
+        const mins = Math.max(0, Math.round(ms / 60000));
+        left.textContent = ms <= 0 ? 'Demo ended' : `Demo ends in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm'}`;
+      };
+      tick();
+      setInterval(tick, 30000);
+      who.append(left);
+    }
     if (me.admin) who.append(h('a', { href: '/admin/users', text: 'Manage users' }));
     who.append(h('button', { type: 'button', text: 'Sign out', onclick: () => {
       fetch('/logout', { method: 'POST', headers: { [me.csrf.header]: me.csrf.token } }).finally(() => { location.href = '/login?out'; });

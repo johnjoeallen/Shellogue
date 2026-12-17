@@ -14,7 +14,7 @@ export const COMMANDS = [
   { name: 'stop', args: '', summary: 'Stop the most recent watch' },
   { name: 'pin', args: '', summary: 'Pin selected output to the dashboard' },
   { name: 'export', args: 'csv', summary: 'Export selected structured output' },
-  { name: 'history', args: '[text]', summary: 'Search conversation history' },
+  { name: 'history', args: '[text]', summary: 'Search past commands; open one to see its output, or show it again' },
   { name: 'clear', args: '', summary: 'Clear the visible conversation (audit history is kept)' },
   { name: 'keys', args: '', summary: 'Manage SSH identities and host profiles' },
   { name: 'ai', args: '', summary: 'Enable or disable optional AI assistance' },

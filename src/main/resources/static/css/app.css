@@ -160,3 +160,11 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 .demo-badge.live { color: var(--teal); border-color: #2f6b60; }
 .chip.danger { border-color: #6b3a39; color: #f3b1ab; }
 .hint { color: var(--muted); font-size: 12px; padding: 4px 8px; }
+
+/* /history: commands with their output nested under an arrow */
+.history { display: flex; flex-direction: column; gap: 2px; }
+.history-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.history-row code { color: #9ec2ff; overflow-wrap: anywhere; }
+.history-out { margin: 4px 0 8px 26px; padding-left: 10px; border-left: 2px solid var(--border, #2a3446); }
+.history-out button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #9ec2ff; cursor: pointer; text-decoration: underline; font: inherit; }
+.bar-arrow-spacer { display: inline-block; width: 20px; flex: none; }
