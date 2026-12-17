@@ -17,6 +17,7 @@ body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .upd button { background: #3b5a9a; border: 1px solid #6b8fd6; border-radius: 8px; padding: 3px 12px; font-weight: 700; color: #fff; }
 .ver { flex: none; padding: 10px 8px 0; font: 12px var(--mono); color: var(--muted); }
 .app { display: grid; grid-template-columns: 230px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.app.has-help { grid-template-columns: 230px minmax(0, 1fr) minmax(320px, 40%); }
 .sidebar { background: var(--side); padding: 18px 12px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 #nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .brand, .who { flex: none; }
@@ -177,3 +178,30 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
 /* notices inside the app (the standalone pages have their own copy in pages.css) */
 .alert { border-radius: 8px; padding: 9px 12px; margin: 12px 0; background: var(--panel-2); }
 .alert.warn { border: 1px solid #6b5a2f; color: #e5b55d; }
+
+/* The manual panel beside the conversation (/man and /info) */
+.help-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--side); border-left: 1px solid var(--line); }
+.help-panel[hidden] { display: none; }
+.help-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.help-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.help-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.help-sub { color: var(--muted); font-size: 12px; }
+.help-nav { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; white-space: nowrap; }
+.help-nav:hover:not(:disabled) { background: var(--panel-2); }
+.help-nav:disabled { opacity: .35; cursor: default; }
+.help-close { font-size: 18px; line-height: 1; padding: 1px 9px; }
+.help-infonav { flex: none; display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.help-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
+.help-body:focus { outline: none; }
+.help-text { margin: 0; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; }
+.help-text.keep-lines { white-space: pre; overflow-wrap: normal; }
+.help-heading { color: #fff; font-weight: 700; }
+.help-link { color: var(--blue); text-decoration: underline; text-decoration-color: rgba(106, 155, 232, .45); text-underline-offset: 2px; cursor: pointer; }
+.help-link:hover { color: #9bbcf2; text-decoration-color: currentColor; }
+.help-link.external::after { content: "\2197"; font-size: .85em; margin-left: 1px; }
+.help-missing { color: var(--yellow); }
+@media (max-width: 1100px) {
+  .app.has-help { grid-template-columns: 230px minmax(0, 1fr); }
+  .app.has-help .help-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); z-index: 20; box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
+}
+@media (max-width: 720px) { .app.has-help { grid-template-columns: minmax(0, 1fr); } }

@@ -6,6 +6,8 @@ export const COMMANDS = [
   { name: 'disconnect', args: '', summary: 'Close the current SSH connection' },
   { name: 'sessions', args: '', summary: 'List active conversations and sessions' },
   { name: 'visual', args: '', summary: 'Toggle graphical output' },
+  { name: 'man', args: '[section] <topic>', summary: 'Show a manual page from the host in a panel beside the chat' },
+  { name: 'info', args: '<topic> | <manual> <node>', summary: 'Show an Info manual from the host in a panel beside the chat' },
   { name: 'terminal', args: '', summary: 'Toggle traditional terminal view' },
   { name: 'chart', args: '[bar]', summary: 'Chart selected output' },
   { name: 'table', args: '', summary: 'Render selected output as a table' },

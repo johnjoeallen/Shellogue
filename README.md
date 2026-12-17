@@ -105,7 +105,17 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 
 ### Slash commands
 
-`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/terminal` `/chart` `/table` `/tree` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+
+### Manual pages: /man and /info
+
+`/man ls`, `/man 5 passwd` and `/info coreutils "ls invocation"` open the host's own manual in a panel beside the conversation, so you can read about a command while you build it. They read from the connected host, so they show what is installed there (and say so if `man` or `info` is not installed). Cross-references are links: `date(1)` opens that page, an Info menu entry or `*note` opens that node, web addresses open in a new tab, and Info's Prev, Up and Next sit above the text. Back and Forward step through what you have read; Esc or the cross closes the panel.
+
+![The manual page for ls in a panel beside the conversation, with SEE ALSO references and web addresses as links](docs/images/ui-man-panel.png)
+
+![An Info node for ls in the panel, with its menu entries as links and Up and Next buttons](docs/images/ui-info-panel.png)
+
+It runs a fixed `man` or `info` command on a separate channel of the conversation's SSH connection, so it works while a command is running and never touches the shell's variables or markers. Only plain names are accepted (letters, digits and `. _ + -`; section and node names are checked the same way), checked in the page and again on the server, so nothing you type is ever passed to a shell. Output is cleaned of escape sequences, cut at 2 MiB, shown as text only, and each request is limited per user and written to the audit log as `help.view`. It works in restricted mode too, because it can run nothing but that fixed command.
 
 ### Terminal mode
 
@@ -169,6 +179,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Audit log.** Every sign-in (and failure and lock-out), password change, reset, user or host change, grant and revoke, key install, shell opened, and each command with its exact text and who ran it, is written to an append-only, hash-chained log (`/admin/audit`, administrators only). The database refuses edits and deletes, and the page shows whether the chain still verifies. A command is logged before it runs, and if the log cannot be written the command does not run. It never contains passwords, private keys or tokens. See [ADR 0006](docs/adr/0006-audit-log-throttling-and-email-links.md).
 - **Sign-in throttling.** Failed sign-ins are counted per account (by the account the name or email resolves to, and unknown names count the same) and per address. After five failures in 15 minutes the account refuses sign-in, even with the right password, until they age out.
 - **Forgot password.** `/forgot` emails a single-use link, valid for 15 minutes, that either signs you in or lets you choose a new password. The answer is the same whether or not the account exists, requests are rate limited, and the link's host is taken from the browser only if it is in `SHELLOGUE_ALLOWED_ORIGINS`. A sign-in link also clears a lock-out. It needs SMTP configured and an email address on the account.
+- **Manual pages.** `/man` and `/info` show the host's manual pages and Info nodes beside the conversation, with cross-references as links.
 - **Command history.** Up and Down in the command box walk the commands you sent in this tab.
 - **Demo sandboxes (off by default).** A user flagged as a *demo user* can click "Debian 13" or "Ubuntu 24.04" and get a throwaway machine as their only host, with no administrator involved, and can use nothing else. It is an ordinary SSH target using the normal key, host and shell code. The containers run as rootless Podman on a dedicated virtual machine with no network access, and Shellogue reaches that VM only through one restricted SSH command, so the web app holds no container runtime credential. Idle sandboxes are removed. With `SHELLOGUE_DEMO_SIGNUP=true` anyone can ask for a demo with just an email address: they open the emailed link, get a demo account that lasts 24 hours, and everything is thrown away afterwards. See [Running a demo](docs/running-a-demo.md), [the specification](docs/demo-sandboxes.md) and [ADR 0007](docs/adr/0007-demo-sandboxes.md).
 - **UI prototype.** The conversational interface described above, running on simulated hosts and a simulated shell: the `/` palette, persistent shell state, streaming output, visualisation for `df`, `free`, `lsblk -J` and `ps`, retrospective Raw/Table/Chart/Tree views, CSV export, `/watch`, pinned dashboards, a host configuration form and a simulated AI approval card. A "Demo · simulated data" badge is always shown.

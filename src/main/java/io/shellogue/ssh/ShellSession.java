@@ -15,7 +15,9 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ChannelShell;
+import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.session.ClientSession;
 
 /**
@@ -139,6 +141,45 @@ public class ShellSession {
         TerminalSession t = terminal;
         terminal = null;
         if (t != null) t.close();
+    }
+
+    /** What a one-off command printed (output and errors together) and how it ended. */
+    public record ExecResult(int exit, String output, boolean truncated, boolean timedOut) { }
+
+    /**
+     * Runs one command on this conversation's connection, on a channel of its own. It does not touch the conversation's
+     * shell, so it works while a command is running there, and it needs no markers. Used for fixed commands that Shellogue
+     * builds itself (the manual viewer); never for text the user typed.
+     */
+    public ExecResult exec(String command, java.time.Duration timeout, int maxBytes) {
+        ClientSession s;
+        synchronized (this) {
+            ensureOpen();
+            s = session;
+        }
+        if (s == null) throw new SshFailure(SshFailure.Kind.UNREACHABLE, "The connection to " + host.name() + " was lost.");
+        touch();
+        try (ChannelExec ch = s.createExecChannel(command)) {
+            var out = new java.io.ByteArrayOutputStream();
+            boolean[] over = { false };
+            OutputStream limited = new OutputStream() {
+                @Override public void write(int b) { write(new byte[] { (byte) b }, 0, 1); }
+                @Override public void write(byte[] buf, int off, int len) {
+                    int room = maxBytes - out.size();
+                    if (room <= 0) { over[0] = true; return; }
+                    if (len > room) { out.write(buf, off, room); over[0] = true; } else out.write(buf, off, len);
+                }
+            };
+            ch.setOut(limited);
+            ch.setErr(limited);
+            ch.open().verify(timeout);
+            var events = ch.waitFor(java.util.EnumSet.of(ClientChannelEvent.CLOSED), timeout);
+            boolean timedOut = !events.contains(ClientChannelEvent.CLOSED);
+            Integer status = ch.getExitStatus();
+            return new ExecResult(status == null ? -1 : status, out.toString(StandardCharsets.UTF_8), over[0], timedOut);
+        } catch (IOException e) {
+            throw new SshFailure(SshFailure.Kind.UNREACHABLE, "The connection to " + host.name() + " was lost.", e);
+        }
     }
 
     /** Counts as use, so a terminal somebody is typing in is not reaped as idle. */

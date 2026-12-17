@@ -3,6 +3,7 @@ import { formatDuration, formatTime, sanitizeOutput } from './format.js';
 import { visualise, toCsv } from './parse.js';
 import { HOSTS, execute, newShell, samplePoints } from './mock.js';
 import { COMMANDS, findCommand, matchCommands } from './commands.js';
+import { mountHelp, openHelp, closeHelp, parseMan, parseInfo, problem } from './help-panel.js';
 import { renderRaw, renderNative, nativeIsChart, renderTable, renderBarChart, renderLines } from './render.js';
 
 const USER = 'jallen';
@@ -96,6 +97,16 @@ function runAi(conv, question) {
 }
 
 // ---------- slash commands ----------
+let helpConv = null; // server id of the conversation the manual panel is showing
+function manual(conv, request, usage) {
+  if (!request) return note(conv, 'Manual', usage, 'error');
+  const bad = problem(request);
+  if (bad) return note(conv, 'Manual', bad, 'error');
+  if (!conv.live) return note(conv, 'Live hosts only', `/${request.kind} reads the manual from the host, so it works on a live conversation. This one is simulated.`);
+  helpConv = conv.serverId;
+  openHelp(request);
+}
+
 const handlers = {
   help: (c) => note(c, 'Application commands', () => h('div', { class: 'help' }, COMMANDS.map((x) => h('div', { class: 'help-row' },
     h('code', { text: '/' + x.name + (x.args ? ' ' + x.args : '') }), h('span', { text: x.summary }))),
@@ -116,6 +127,8 @@ const handlers = {
   sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
   visual: (c) => { c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); },
+  man: (c, args) => manual(c, parseMan(args), 'Usage: /man [section] <topic>, for example /man ls or /man 5 passwd'),
+  info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
   terminal: (c) => (c.live ? (c.terminal ? closeTerminal(c) : openTerminal(c)) : (c.terminal = !c.terminal, render())),
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
@@ -535,6 +548,8 @@ function renderDemoMachines() {
 function render() {
   // A terminal belongs to the screen it is on: leaving it (another conversation, the dashboard) ends it.
   for (const c of state.conversations) if (c.live && c.terminal && !(state.view === 'conversation' && c === active())) c.terminal = false;
+  // The manual panel shows a page from one conversation's host: another conversation or screen closes it.
+  if (helpConv !== null && !(state.view === 'conversation' && active() && active().serverId === helpConv)) { closeHelp(); helpConv = null; }
   renderNav();
   updateHeader();
   if (state.view === 'dashboard') renderDashboard();
@@ -1012,6 +1027,8 @@ document.getElementById('updGo').addEventListener('click', () => {
 });
 checkVersion();
 setInterval(() => { if (!document.hidden) checkVersion(); }, 30000);
+
+mountHelp({ csrf: () => csrfHeaders(), conv: () => helpConv });
 
 // One request only: two parallel ones can each create a CSRF token and the loser's token is then refused.
 const meReady = fetch('/api/me', { cache: 'no-store', headers: { Accept: 'application/json' } })
