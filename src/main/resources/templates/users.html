@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · users</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1>Users</h1>
+    <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/hosts}">Hosts</a> · <a th:href="@{/admin/terminal-programs}">Terminal programs</a> · <a th:href="@{/admin/audit}">Audit log</a></p>
+    <div class="alert warn" th:if="${admins < 2}">Only one administrator account exists. Create a second administrator so access can be recovered if this one is lost.</div>
+    <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
+    <div class="alert ok" th:if="${createdPassword != null}">
+      Created <strong th:text="${createdName}">user</strong>. One-time password (shown once, must be changed at first login):
+      <code th:text="${createdPassword}">password</code>
+    </div>
+    <table>
+      <thead><tr><th>Username</th><th>Email</th><th>Role</th><th>State</th></tr></thead>
+      <tbody>
+        <tr th:each="a : ${accounts}">
+          <td th:text="${a.username()}">admin</td>
+          <td th:text="${a.email() != null} ? ${a.email()} : '(not set yet)'">email</td>
+          <td th:text="${a.admin()} ? 'Administrator' : (${a.demo()} ? 'Demo user' : 'User')">role</td>
+          <td th:text="${!a.enabled()} ? 'Disabled' : (${a.expired()} ? 'Expired' : (${a.mustChangePassword()} ? 'Must change password' : 'Active'))">state</td>
+        </tr>
+      </tbody>
+    </table>
+    <h2>Create an account</h2>
+    <form method="post" th:action="@{/admin/users}">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="off" required>
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="off" required>
+      <label class="check"><input name="admin" type="checkbox" value="true"> Administrator</label>
+      <label class="check"><input name="demo" type="checkbox" value="true"> Demo user (can only use demo sandboxes)</label>
+      <button type="submit">Create account</button>
+    </form>
+  </main>
+</body>
+</html>

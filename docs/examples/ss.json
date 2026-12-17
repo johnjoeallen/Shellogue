@@ -1,0 +1,13 @@
+{
+  "id": "ss",
+  "title": "Sockets",
+  "match": {
+    "command": "^ss(\\s|$)",
+    "firstLine": "^\\s*State\\s+Recv-Q\\s+Send-Q\\s+Local Address:Port\\s+Peer Address:Port"
+  },
+  "steps": [
+    { "table": { "columns": ["State", "Recv-Q", "Send-Q", "Local", "Peer", "Process"], "ragged": true } },
+    { "convert": { "Recv-Q": "int", "Send-Q": "int" } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

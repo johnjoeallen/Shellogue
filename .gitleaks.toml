@@ -1,0 +1,10 @@
+# Secret scan settings (CI runs: gitleaks dir /src). Everything else uses the default rules.
+[extend]
+useDefault = true
+
+# The vendored, minified xterm.js is third-party code with no secrets in it, but its long identifiers look like API keys to
+# the generic-api-key rule. Only that rule, only that folder; it is reviewed when it is vendored (see VERSION.txt there).
+[[allowlists]]
+description = "vendored minified xterm.js"
+targetRules = ["generic-api-key"]
+paths = ['''src/main/resources/static/vendor/''']

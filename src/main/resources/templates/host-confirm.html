@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · confirm host key</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1 th:text="${mode == 'add'} ? 'Pin this host key?' : 'Host key check'">Pin this host key?</h1>
+    <p><strong th:text="${name}">host</strong> · <span th:text="${hostname + ':' + port}">host:22</span><span th:if="${management != ''}"> · management account <code th:text="${management}">account</code></span></p>
+    <div class="alert warn" th:if="${mode == 'repin' and changed}">The key presented by this host is <strong>different</strong> from the pinned key. Only accept it if you know the host was rebuilt or re-keyed. Live shells on this host will be closed.</div>
+    <div class="alert ok" th:if="${mode == 'repin' and !changed}">The host presents the pinned key.</div>
+    <p>Fingerprint presented now:<br><code th:text="${fingerprint}">SHA256:</code></p>
+    <p th:if="${mode == 'repin'}">Currently pinned:<br><code th:text="${pinnedFingerprint}">SHA256:</code></p>
+    <form method="post" th:action="${mode == 'add'} ? @{/admin/hosts} : @{/admin/hosts/{id}/repin(id=${hostId})}" th:if="${mode == 'add' or changed}">
+      <input type="hidden" name="name" th:value="${name}" th:if="${mode == 'add'}">
+      <input type="hidden" name="hostname" th:value="${hostname}" th:if="${mode == 'add'}">
+      <input type="hidden" name="port" th:value="${port}" th:if="${mode == 'add'}">
+      <input type="hidden" name="management" th:value="${management}" th:if="${mode == 'add'}">
+      <input type="hidden" name="key" th:value="${key}">
+      <input type="hidden" name="fingerprint" th:value="${fingerprint}">
+      <button type="submit" th:text="${mode == 'add'} ? 'Pin this key and add the host' : 'Accept the new key'">Pin</button>
+    </form>
+    <p><a th:href="${mode == 'add'} ? @{/admin/hosts} : @{/admin/hosts/{id}(id=${hostId})}">Cancel</a></p>
+  </main>
+</body>
+</html>

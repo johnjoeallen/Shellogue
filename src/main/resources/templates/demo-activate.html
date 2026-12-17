@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · try a demo</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main>
+    <h1>Start your demo</h1>
+    <div th:if="${valid}">
+      <div class="alert warn" th:if="${refused}">Demos are full right now, so yours could not start. This link is still good: please try again in a little while.</div>
+      <p th:unless="${returning}">Your demo will last <strong th:text="${hours}">24</strong> hours from now. Start it?</p>
+      <p th:if="${returning}">Your demo is still running. Go back to it?</p>
+      <form method="post" th:action="@{/demo/activate}">
+        <input type="hidden" name="token" th:value="${token}">
+        <button type="submit" th:text="${returning} ? 'Back to my demo' : 'Start my demo'">Start my demo</button>
+      </form>
+    </div>
+    <div th:if="${state == 'EXPIRED'}">
+      <div class="alert warn">This link has expired, or the demo it started has ended.</div>
+      <p>We can send a new one to <strong th:text="${maskedEmail}">a***@example.com</strong>, the address this link went to.</p>
+      <form method="post" th:action="@{/demo/resend}">
+        <input type="hidden" name="token" th:value="${token}">
+        <button type="submit">Send me a new link</button>
+      </form>
+    </div>
+    <div th:if="${state == 'UNKNOWN'}">
+      <div class="alert error">We do not recognise this link. Enter your email address and we will send you a new one.</div>
+      <form method="post" th:action="@{/demo}">
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" autocomplete="email" autofocus required maxlength="254">
+        <button type="submit">Email me a demo link</button>
+      </form>
+    </div>
+
+  </main>
+</body>
+</html>

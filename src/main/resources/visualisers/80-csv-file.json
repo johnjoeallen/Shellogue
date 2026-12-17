@@ -1,0 +1,19 @@
+{
+  "id": "csv-file",
+  "title": "CSV",
+  "match": {
+    "command": "(?i)^(?:cat|(?:bat|batcat)(?:\\s+(?:-p|-pp|-P|--plain|--paging=never|--color=never|--style=plain))*|head(?:\\s+(?:-n\\s*\\d+|-\\d+|--lines=\\d+))?)\\s+(?:'[^']+'|\"[^\"$`\\\\]+\"|[^\\s'\"|;&<>()`\\\\*?\\[\\]{}!#]+)(?<=\\.(?:csv)['\\\"]?)\\s*$",
+    "as": [
+      "csv"
+    ]
+  },
+  "steps": [
+    {
+      "csv": {}
+    }
+  ],
+  "view": {
+    "type": "table",
+    "sortable": true
+  }
+}

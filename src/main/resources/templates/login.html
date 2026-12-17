@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · sign in</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main>
+    <h1 class="brand-title"><img th:src="@{/favicon.svg}" width="32" height="32" alt="">Shellogue</h1>
+    <p class="muted">Sign in</p>
+    <div class="alert error" th:if="${param.error != null}">Username or password not recognised.</div>
+    <div class="alert error" th:if="${param.locked != null}">Too many failed attempts. Try again in a few minutes, or <a th:href="@{/forgot}">email yourself a sign-in link</a>.</div>
+    <div class="alert ok" th:if="${param.out != null}">Signed out.</div>
+    <div class="alert ok" th:if="${param.reset != null}">Password changed. Sign in with the new one.</div>
+    <form method="post" th:action="@{/login}">
+      <label for="username">Username or email</label>
+      <input id="username" name="username" type="text" autocomplete="username" autofocus required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <p><a th:href="@{/forgot}">Forgot your password?</a></p>
+    <p th:if="${demoSignup}"><a th:href="@{/demo}">Try a demo</a></p>
+  </main>
+</body>
+</html>

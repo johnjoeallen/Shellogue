@@ -1,0 +1,1128 @@
+import { h, s, clear } from './dom.js';
+import { formatDuration, formatTime, sanitizeOutput } from './format.js';
+import { visualise, toCsv } from './parse.js';
+import { HOSTS, execute, newShell, samplePoints } from './mock.js';
+import { COMMANDS, findCommand, matchCommands } from './commands.js';
+import { mountHelp, openHelp, closeHelp, parseMan, parseInfo, problem } from './help-panel.js';
+import { renderRaw, renderNative, nativeIsChart, renderTable, renderBarChart, renderLines } from './render.js';
+
+const USER = 'jallen';
+let nextId = 1;
+
+const state = {
+  view: 'conversation', // conversation | dashboard | keys | demo
+  hosts: HOSTS.map((x) => ({ ...x })),
+  conversations: [],
+  activeId: null,
+  pins: [],
+  aiEnabled: false,
+  wrap: true,
+  timestamps: true,
+  selected: null, // selected output block
+  paletteIndex: 0,
+  me: null,
+  demoImages: [], // the demo machines a demo user may start: { key, label, host }
+  demoBusy: null, // key of the sandbox being started
+  demoError: '',
+  demoWait: null, // { position, message } while waiting for a free machine
+  live: false, // true when the user has real hosts; otherwise the simulated demo is shown
+};
+
+function conversation(title, hostName) {
+  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [], live: false, serverId: null, status: 'new' };
+  state.conversations.push(c);
+  return c;
+}
+
+const active = () => state.conversations.find((c) => c.id === state.activeId);
+const hostOf = (name) => state.hosts.find((x) => x.name === name);
+
+// ---------- block model ----------
+function addBlock(conv, block) {
+  block.id = nextId++;
+  conv.blocks.push(block);
+  if (conv === active() && state.view === 'conversation') mountBlock(block);
+  return block;
+}
+
+function note(conv, title, body, tone) {
+  return addBlock(conv, { type: 'note', title, body, tone });
+}
+
+// ---------- shell execution ----------
+/** {@code plain}: the command was typed with a leading backslash, so its output is shown as the text it is, never as a document, table or tree. */
+function runShell(conv, text, plain = false) {
+  if (conv.live) return runLive(conv, text, false, plain);
+  addBlock(conv, { type: 'cmd', text });
+  const host = hostOf(conv.host);
+  if (!host || host.state !== 'connected') {
+    note(conv, `Not connected to ${conv.host}`, 'The command was not sent. Conversation history is kept; reconnect with /connect ' + conv.host + '.', 'error');
+    return;
+  }
+  const started = new Date();
+  const t0 = performance.now();
+  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started, running: true, dataset: null, view: 'raw', plain });
+  const { lines, exit } = execute(conv.shell, text);
+  let i = 0;
+  const timer = setInterval(() => {
+    if (i < lines.length) {
+      block.raw += (block.raw ? '\n' : '') + lines[i++];
+      refreshBlock(block);
+      return;
+    }
+    clearInterval(timer);
+    block.running = false;
+    block.exit = exit;
+    block.durationMs = performance.now() - t0;
+    refreshBlock(block);
+    updateHeader();
+    scrollToEnd();
+    // The simulated shell has no server behind it, so ask for the dataset; a real shell's arrives with the end message.
+    if (plain) return;
+    visualise(csrfHeaders(), text, block.raw).then((ds) => {
+      if (!ds) return;
+      block.dataset = ds;
+      block.view = conv.visual ? 'native' : 'raw'; // fixed at run time; toggling never rewrites old blocks
+      refreshBlock(block);
+    });
+  }, 35);
+}
+
+// ---------- AI (optional, simulated) ----------
+function runAi(conv, question) {
+  addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
+  if (!state.aiEnabled) {
+    note(conv, 'AI assistant is off', 'Shellogue works fully without it. Enable it with /ai. Nothing is sent to a provider unless you submit a ? request.');
+    return;
+  }
+  addBlock(conv, { type: 'ai', question });
+}
+
+// ---------- slash commands ----------
+let helpConv = null; // server id of the conversation the manual panel is showing
+function manual(conv, request, usage) {
+  if (!request) return note(conv, 'Manual', usage, 'error');
+  const bad = problem(request);
+  if (bad) return note(conv, 'Manual', bad, 'error');
+  if (!conv.live) return note(conv, 'Live hosts only', `/${request.kind} reads the manual from the host, so it works on a live conversation. This one is simulated.`);
+  helpConv = conv.serverId;
+  openHelp(request);
+}
+
+const handlers = {
+  help: (c) => note(c, 'Application commands', () => h('div', { class: 'help' }, COMMANDS.map((x) => h('div', { class: 'help-row' },
+    h('code', { text: '/' + x.name + (x.args ? ' ' + x.args : '') }), h('span', { text: x.summary }))),
+    h('p', { class: 'muted', text: 'Anything else runs in the remote shell, including inputs such as /usr/bin/java. Prefix with \\ to force a literal shell command, shown as plain text with no rendering, e.g. \\cat README.md, \\/visual or \\? .' }))),
+  hosts: (c) => note(c, 'Authorised hosts', () => h('div', { class: 'help' }, state.hosts.map((x) => h('div', { class: 'help-row' },
+    h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.live ? 'as ' + x.accounts.join(', ') : x.state}` }))))),
+  connect: (c, args) => {
+    const host = hostOf(args[0] || '');
+    if (host && host.live) { openHost(host.name, args[1]); return; }
+    if (!host) return note(c, 'Unknown host', args[0] ? `"${args[0]}" is not in the host inventory. Use /hosts to list authorised hosts.` : 'Usage: /connect <host>', 'error');
+    host.state = 'connected';
+    let target = state.conversations.find((x) => x.host === host.name);
+    if (!target) target = conversation(`New conversation on ${host.name}`, host.name);
+    openConversation(target.id);
+    note(target, `Connected to ${host.name}`, 'Simulated connection. In the real product the host key is verified against the pinned fingerprint first.');
+  },
+  disconnect: (c) => { if (c.live) return note(c, 'Not available yet', 'Live shells end when idle or when an administrator removes your access.'); hostOf(c.host).state = 'disconnected'; note(c, `Disconnected from ${c.host}`, 'Shell state on the host may be lost. History here is kept.'); renderNav(); updateHeader(); },
+  sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
+    h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
+  visual: (c) => { c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); },
+  man: (c, args) => manual(c, parseMan(args), 'Usage: /man [section] <topic>, for example /man ls or /man 5 passwd'),
+  info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
+  terminal: (c) => (c.live ? (c.terminal ? closeTerminal(c) : openTerminal(c)) : (c.terminal = !c.terminal, render())),
+  chart: (c, args) => retro(c, 'chart', args),
+  table: (c) => retro(c, 'table'),
+  tree: (c) => retro(c, 'tree'),
+  render: (c, args) => renderAs(c, (args[0] || '').toLowerCase()),
+  watch: (c, args) => (c.live ? note(c, 'Not available yet', '/watch is not implemented for live hosts yet.') : startWatch(c, args)),
+  stop: (c) => {
+    if (c.live) {
+      const running = [...c.blocks].reverse().find((b) => b.type === 'out' && b.running);
+      if (!running) return note(c, 'Nothing to stop', 'No command is running in this conversation.');
+      return interrupt(c);
+    }
+    const w = [...c.watches].reverse().find((x) => x.running);
+    if (!w) return note(c, 'Nothing to stop', 'There is no running watch in this conversation.');
+    stopWatch(w);
+  },
+  pin: (c) => { if (visualOff(c, '/pin')) return; const b = target(c); if (!b) return; pin(b); },
+  export: (c, args) => {
+    const b = target(c);
+    if (!b) return;
+    if (args[0] !== 'csv') return note(c, 'Export', 'Usage: /export csv', 'error');
+    exportCsv(b);
+  },
+  history: (c, args) => {
+    const q = args.join(' ').toLowerCase();
+    // Every command that was sent to a shell, with the output it produced (the next 'out' block for the same command).
+    const hits = [];
+    for (const x of state.conversations) {
+      x.blocks.forEach((b, i) => {
+        if (b.type !== 'cmd' || b.app || b.ai || !b.text.toLowerCase().includes(q)) return;
+        const out = x.blocks.slice(i + 1).find((o) => o.type === 'out' || o.type === 'cmd');
+        hits.push({ conv: x, cmd: b.text, out: out && out.type === 'out' && out.cmd === b.text ? out : null });
+      });
+    }
+    const shown = hits.slice(-20);
+    note(c, `History${q ? ` matching "${q}"` : ''}`, shown.length
+      ? () => h('div', { class: 'history' }, shown.map((e) => historyRow(c, e)))
+      : 'No matches.');
+  },
+  clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
+  keys: () => { state.view = 'keys'; render(); },
+  ai: (c) => { state.aiEnabled = !state.aiEnabled; note(c, `AI assistance ${state.aiEnabled ? 'enabled' : 'disabled'}`, state.aiEnabled ? 'Simulated assistant. Real deployments disclose exactly what context leaves the application and never send output automatically.' : 'No AI provider is contacted.'); },
+  wrap: (c) => { state.wrap = !state.wrap; document.body.classList.toggle('nowrap', !state.wrap); note(c, `Line wrapping ${state.wrap ? 'on' : 'off'}`, ''); },
+  timestamps: (c) => { state.timestamps = !state.timestamps; document.body.classList.toggle('no-ts', !state.timestamps); note(c, `Timestamps ${state.timestamps ? 'on' : 'off'}`, ''); },
+};
+
+function route(conv, raw) {
+  const text = raw.trim();
+  if (!text) return;
+  if (text.startsWith('\\')) return runShell(conv, text.slice(1), true); // literal-shell escape: also no rendering of the output
+  if (text.startsWith('?')) return runAi(conv, text.slice(1).trim());
+  if (text.startsWith('/')) {
+    const [word, ...args] = text.slice(1).split(/\s+/);
+    if (findCommand(word) && handlers[word]) { addBlock(conv, { type: 'cmd', text, app: true }); return handlers[word](conv, args); }
+  }
+  runShell(conv, text);
+}
+
+// ---------- /history ----------
+const HISTORY_PREVIEW_LINES = 40;
+
+/**
+ * One command from the history. When it has output, an arrow opens that output nested under it, and "Show again" puts
+ * a copy of it back at the end of this conversation. Nothing is run again.
+ */
+function historyRow(current, e) {
+  const where = e.conv === current ? '' : e.conv.host; // other conversations are told apart by host, never by their title
+  const head = [h('code', { text: e.cmd }), where ? h('span', { class: 'muted', text: ` · ${where}` }) : null];
+  if (!e.out) return h('div', { class: 'history-row' }, h('span', { class: 'bar-arrow-spacer' }), ...head, h('span', { class: 'muted', text: ' · no output' }));
+
+  const lines = e.out.raw.split('\n');
+  const long = lines.length > HISTORY_PREVIEW_LINES;
+  const body = h('div', { class: 'history-out', hidden: true },
+    renderRaw(long ? lines.slice(0, HISTORY_PREVIEW_LINES).join('\n') : e.out.raw),
+    long ? h('div', { class: 'muted', text: `… ${lines.length - HISTORY_PREVIEW_LINES} more lines` }) : null,
+    h('button', { class: 'link', type: 'button', text: 'Show again', title: 'Put this output back at the end of the conversation (the command is not run again)', onclick: () => bringBack(current, e.out) }));
+  const arrow = h('button', { class: 'bar-arrow', type: 'button', 'aria-expanded': 'false', 'aria-label': `Show the output of ${e.cmd}`, onclick: () => {
+    const open = arrow.getAttribute('aria-expanded') !== 'true';
+    arrow.setAttribute('aria-expanded', String(open));
+    body.hidden = !open;
+  } });
+  return h('div', { class: 'history-item' }, h('div', { class: 'history-row' }, arrow, ...head), body);
+}
+
+/** A finished copy of an earlier output, appended to the conversation. */
+function bringBack(conv, out) {
+  addBlock(conv, { type: 'out', cmd: out.cmd, host: out.host, raw: out.raw, exit: out.exit, started: out.started, durationMs: out.durationMs,
+    running: false, dataset: out.dataset, view: 'raw', replay: true });
+}
+
+// ---------- retrospective visualisation ----------
+function visualOff(conv, what) {
+  if (conv.visual) return false;
+  note(conv, 'Visualisation is off', `${what} needs visualisation. Turn it on with /visual, then run the command again.`, 'error');
+  return true;
+}
+
+function target(conv) {
+  const eligible = (b) => b.type === 'out' && b.dataset && !b.running;
+  const b = state.selected && conv.blocks.includes(state.selected) && eligible(state.selected) ? state.selected : [...conv.blocks].reverse().find(eligible);
+  if (!b) note(conv, 'No eligible output', 'None of the output blocks in this conversation can be structured. Try df -h, free -m, lsblk -J or ps.', 'error');
+  return b;
+}
+
+function retro(conv, view, args = []) {
+  if (visualOff(conv, `/${view}`)) return;
+  const b = target(conv);
+  if (!b) return;
+  if (!setView(b, view)) note(conv, `Cannot render as ${view}`, `This output is a ${b.dataset.kind}; ${view} does not apply. Raw output is unchanged.`, 'error');
+}
+
+/** The output /render works on: the one selected, or else the latest finished one that has text. */
+function outputTarget(conv) {
+  const eligible = (b) => b.type === 'out' && !b.running && b.raw;
+  return state.selected && conv.blocks.includes(state.selected) && eligible(state.selected) ? state.selected : [...conv.blocks].reverse().find(eligible);
+}
+
+/**
+ * /render shows output the way its content suggests. With no name it shows the structured view the command already earned
+ * (a file read with cat, bat or head is recognised by its extension); with a name (md, json, csv, tsv) the server is asked to
+ * read the output as that, whatever command made it. Nothing is re-run, and the raw output is always kept.
+ */
+async function renderAs(conv, as) {
+  if (visualOff(conv, '/render')) return;
+  const b = outputTarget(conv);
+  if (!b) return note(conv, 'Nothing to render', 'Run a command first, for example cat README.md.', 'error');
+  if (b.truncated) return note(conv, 'Cannot render this', 'The output was cut off at the size limit, so it would not be the whole file. Raw output is unchanged.', 'error');
+  if (!as) {
+    if (!b.dataset) return note(conv, 'Nothing to render', 'No recipe recognises this output. Say what it is: /render md, /render json, /render csv or /render tsv.', 'error');
+    setView(b, nativeChip(b.dataset));
+    return;
+  }
+  const ds = await visualise(csrfHeaders(), b.cmd, b.raw, as);
+  if (ds === 'unknown') return note(conv, 'Unknown format', `"${as}" is not a format I can render. Use md (or markdown), json, csv or tsv.`, 'error');
+  if (!ds) return note(conv, `Cannot render as ${as}`, `This output does not read as ${as}. Raw output is unchanged.`, 'error');
+  b.dataset = ds;
+  setView(b, nativeChip(ds));
+}
+
+/** Which toolbar button the native view corresponds to. */
+function nativeChip(ds) {
+  if (!ds) return null;
+  return ds.kind === 'tree' ? 'tree' : ds.kind === 'document' ? 'document' : nativeIsChart(ds) ? 'chart' : 'table';
+}
+
+function viewsFor(b) {
+  if (!b.dataset) return [];
+  const ds = b.dataset;
+  if (ds.kind === 'tree') return ['tree'];
+  if (ds.kind === 'document') return ['document'];
+  return nativeIsChart(ds) || (ds.labelColumn && ds.valueColumn) ? ['table', 'chart'] : ['table'];
+}
+
+function setView(b, view) {
+  if (view === 'raw') b.view = 'raw';
+  else if (!viewsFor(b).includes(view)) return false;
+  else b.view = view;
+  refreshBlock(b);
+  return true;
+}
+
+function renderView(b) {
+  if (b.view === 'raw' || !b.dataset) return renderRaw(b.raw);
+  const ds = b.dataset;
+  if (b.view === 'table') return renderTable(ds);
+  if (b.view === 'chart') return nativeIsChart(ds) ? renderNative(ds) : renderBarChart(ds);
+  return renderNative(ds); // native and tree
+}
+
+function pin(b) {
+  const title = b.dataset?.title || b.cmd;
+  const i = state.pins.findIndex((p) => p.block === b);
+  if (i >= 0) { state.pins.splice(i, 1); refreshBlock(b); return; }
+  state.pins.push({ title, host: b.host, block: b });
+  refreshBlock(b);
+}
+
+function exportCsv(b) {
+  const csv = b.dataset && toCsv(b.dataset);
+  if (!csv) return note(active(), 'Export', 'Only tabular output can be exported as CSV.', 'error');
+  const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: `${b.dataset.adapter}.csv` });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- watch ----------
+function startWatch(conv, args) {
+  const m = /^(\d+)(s|m)?$/.exec(args[0] || '');
+  const cmd = args.slice(1).join(' ');
+  if (!m || !cmd) return note(conv, 'Usage', '/watch <interval> <command>, for example /watch 5s uptime', 'error');
+  const ms = Number(m[1]) * (m[2] === 'm' ? 60000 : 1000);
+  if (ms < 1000) return note(conv, 'Interval too short', 'The minimum interval is 1s.', 'error');
+  const w = { type: 'watch', cmd, interval: args[0], values: samplePoints(20, 30, 20), running: true, collected: 0 };
+  addBlock(conv, w);
+  conv.watches.push(w);
+  w.timer = setInterval(() => {
+    w.values.push(samplePoints(1, w.values[w.values.length - 1], 30)[0]);
+    w.values = w.values.slice(-30);
+    w.collected++;
+    refreshBlock(w);
+  }, Math.min(ms, 2000)); // demo: never slower than 2s
+}
+
+function stopWatch(w) {
+  clearInterval(w.timer);
+  w.running = false;
+  if (w.el) refreshBlock(w);
+}
+
+// ---------- block rendering ----------
+const mounted = new Map(); // block id -> element
+
+function blockBody(b) {
+  switch (b.type) {
+    case 'cmd': return h('div', { class: 'msg msg-user' }, h('div', { class: 'bubble ' + (b.ai ? 'bubble-ai' : ''), }, h('code', { text: b.text })));
+    case 'note': {
+      const body = typeof b.body === 'function' ? b.body() : b.body ? h('p', { text: b.body }) : null;
+      return h('div', { class: 'msg' }, h('div', { class: 'card ' + (b.tone === 'error' ? 'card-error' : '') }, h('h3', { text: b.title }), body));
+    }
+    case 'out': return outputCard(b);
+    case 'watch': return watchCard(b);
+    case 'ai': return aiCard(b);
+    default: return h('div');
+  }
+}
+
+/** A small icon-only button for the corner of a panel. `paths` are SVG path data strings. */
+function iconButton(label, paths, { onclick, on = false, pressed, fill = false, className = '', disabled = false } = {}) {
+  const icon = s('svg', { viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': 'true', fill: fill ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    ...paths.map((d) => s('path', { d })));
+  return h('button', {
+    class: ('icon-btn ' + className + (on ? ' on' : '')).trim(), type: 'button', title: label, 'aria-label': label,
+    ...(pressed === undefined ? {} : { 'aria-pressed': pressed ? 'true' : 'false' }),
+    onclick: (e) => { e.stopPropagation(); if (onclick) onclick(e); },
+  }, icon);
+}
+
+function pinButton(b) {
+  const on = state.pins.some((p) => p.block === b);
+  const label = on ? 'Unpin from dashboard' : 'Pin to dashboard';
+  return iconButton(label, ['M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z', 'M12 14v7'], { className: 'pin-btn', on, pressed: on, fill: on, onclick: () => pin(b) });
+}
+
+function copyButton(b) {
+  return iconButton('Copy output', ['M9 9h11v11H9z', 'M5 15V4h11'], {
+    className: 'copy-btn',
+    onclick: (e) => {
+      navigator.clipboard?.writeText(b.raw);
+      const btn = e.currentTarget;
+      btn.classList.add('done');
+      btn.title = 'Copied';
+      setTimeout(() => { btn.classList.remove('done'); btn.title = 'Copy output'; }, 1200);
+    },
+  });
+}
+
+function exportButton(b) {
+  return iconButton('Export as CSV', ['M12 4v11', 'M8 11l4 4 4-4', 'M5 20h14'], { className: 'export-btn', onclick: () => exportCsv(b) });
+}
+
+/** Make the panel live (refresh it regularly). Only the button exists so far: it does nothing yet. */
+function liveButton() {
+  return iconButton('Make this panel live (refreshes regularly) · coming soon', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], { className: 'live-btn' });
+}
+
+function outputCard(b) {
+  const status = b.running ? 'running…' : `exit ${b.exit}`;
+  const ts = state.timestamps && b.started ? [` · ${b.host} · `, h('span', { class: 'ts', text: formatTime(b.started) })] : [` · ${b.host}`];
+  const dur = b.durationMs !== undefined ? ` · ${formatDuration(b.durationMs)}` : '';
+  // Visualisation controls are offered only while /visual is on, or on a block that was rendered visually.
+  const owner = state.conversations.find((c) => c.blocks.includes(b));
+  const offerVisual = !!b.dataset && (owner?.visual || b.view !== 'raw');
+  const views = offerVisual ? ['raw', ...viewsFor(b)] : [];
+  const label = { raw: 'Raw', table: 'Table', chart: 'Chart', tree: 'Tree', document: 'Document' };
+  const showTitle = b.view !== 'raw' && b.dataset;
+  const failed = !b.running && b.exit !== 0;
+  return h('div', { class: 'msg' }, h('div', {
+    class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : ''),
+    onclick: () => { if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); } },
+  },
+  !b.running ? h('div', { class: 'panel-actions' }, offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null) : null,
+  h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur),
+  showTitle ? h('h3', { text: b.dataset.title }) : null,
+  h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
+  b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : !offerVisual ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
+    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && v === nativeChip(b.dataset)) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); setView(b, v); } })),
+    offerVisual ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
+  ));
+}
+
+function watchCard(w) {
+  const last = w.values[w.values.length - 1];
+  return h('div', { class: 'msg' }, h('div', { class: 'card' },
+    h('div', { class: 'meta' }, `Watch · ${w.cmd} · every ${w.interval} · `, h('span', { class: w.running ? 'ok' : '', text: w.running ? 'running' : 'stopped' })),
+    h('h3', { text: 'Load (simulated)' }),
+    renderLines([{ values: w.values, colour: 'var(--teal)' }], { labels: ['older', `now ${last}%`] }),
+    w.running ? h('div', { class: 'toolbar' }, h('button', { class: 'chip', text: 'Stop', onclick: () => stopWatch(w) })) : null));
+}
+
+function aiCard(b) {
+  const commands = ['find /tmp -xdev -type f -user jallen -atime +7 -print', 'find /tmp -xdev -type f -user jallen -atime +7 -delete'];
+  const card = h('div', { class: 'card ai' });
+  const draw = (stage) => {
+    clear(card);
+    card.append(
+      h('div', { class: 'meta ok', text: 'AI assistant · simulated investigation' }),
+      h('h3', { text: 'Temporary file cleanup' }),
+      h('ul', { class: 'steps' }, ['Inspected filesystem usage', 'Reviewed file ownership and cleanup policies', 'Checked active use and excluded protected paths'].map((t) => h('li', { text: t }))),
+      h('div', { class: 'stat' }, h('strong', { text: '4.8 GiB' }), h('span', { text: 'Potential recoverable storage' }), h('small', { text: 'Review exact paths before authorising deletion.' })),
+    );
+    if (stage === 'review' || stage === 'approved') {
+      card.append(h('div', { class: 'exact' }, h('div', { class: 'muted', text: 'Exact commands that would run on ' + (active()?.host || '') + ':' }), h('pre', { class: 'raw', text: commands.join('\n') })));
+    }
+    if (stage === 'approved') card.append(h('p', { class: 'ok', text: 'Approved. Simulated only: nothing was executed.' }));
+    else if (stage === 'cancelled') card.append(h('p', { class: 'muted', text: 'Cancelled. Nothing was executed.' }));
+    else card.append(h('div', { class: 'toolbar' },
+      h('button', { class: 'chip', text: 'Review paths and commands', onclick: () => draw('review') }),
+      h('button', { class: 'chip primary', text: 'Approve cleanup', onclick: () => draw('approved') }),
+      h('button', { class: 'chip', text: 'Cancel', onclick: () => draw('cancelled') })));
+  };
+  draw('initial');
+  return h('div', { class: 'msg' }, card);
+}
+
+function mountBlock(b) {
+  const list = document.getElementById('blocks');
+  if (!list) return;
+  const el = h('div', { class: 'block' }, blockBody(b));
+  b.el = el;
+  mounted.set(b.id, el);
+  list.append(el);
+  scrollToEnd();
+}
+
+function refreshBlock(b) {
+  const el = mounted.get(b.id);
+  if (!el || !el.isConnected) return;
+  el.replaceChildren(blockBody(b));
+  if (b.type === 'out' && b.running) scrollToEnd();
+}
+
+function scrollToEnd() {
+  const v = document.getElementById('view');
+  if (v) v.scrollTop = v.scrollHeight;
+}
+
+// ---------- views ----------
+function renderConversation() {
+  const c = active();
+  const view = document.getElementById('view');
+  mounted.clear();
+  if (c.terminal) return renderTerminal(c, view);
+  clear(view).append(h('div', { id: 'blocks', class: 'blocks' }));
+  if (!c.blocks.length) note(c, c.title, 'Type a command to run it in the shell. Type / for application commands and ? for the optional AI assistant.');
+  else c.blocks.forEach(mountBlock);
+}
+
+/** The real terminal: xterm.js in a frame (see terminal.html), a pseudo-terminal on the host behind it. */
+let terminalFrame = null;
+
+function openTerminal(c, command = '') {
+  c.terminal = true;
+  c.terminalCommand = command;
+  render();
+}
+
+function closeTerminal(c) {
+  c.terminal = false;
+  terminalFrame = null;
+  render();
+  document.getElementById('input')?.focus();
+}
+
+function renderLiveTerminal(c, view) {
+  const frame = h('iframe', { class: 'terminal-frame', src: '/terminal.html', title: `Terminal on ${c.host}` });
+  const close = h('button', { class: 'chip', text: 'Close terminal', onclick: () => closeTerminal(c) });
+  terminalFrame = { frame, conv: c, close };
+  clear(view).append(h('div', { class: 'terminal-wrap' },
+    h('div', { class: 'terminal-bar' },
+      h('span', { class: 'muted', text: `Terminal on ${c.host} · starts in ${c.shell.cwd || 'the home directory'} · a separate shell: this conversation's variables and aliases are not in it. Closing it stops what is running in it.` }),
+      close),
+    frame));
+}
+
+window.addEventListener('message', (e) => {
+  const tf = terminalFrame;
+  if (e.origin !== location.origin || !tf || e.source !== tf.frame.contentWindow) return; // only our own terminal frame
+  const m = e.data;
+  if (!m || typeof m.t !== 'string') return;
+  if (m.t === 'terminal-ready') {
+    e.source.postMessage({ t: 'terminal-open', conv: tf.conv.serverId, command: tf.conv.terminalCommand || '' }, location.origin);
+    tf.conv.terminalCommand = '';
+  } else if (m.t === 'terminal-closed') tf.close.textContent = 'Back to conversation';
+});
+
+function renderTerminal(c, view) {
+  if (c.live) return renderLiveTerminal(c, view);
+  const screen = h('pre', { class: 'terminal-screen' });
+  const prompt = () => `${USER}@${c.host}:${c.shell.cwd}$ `;
+  const text = c.blocks.filter((b) => b.type === 'out').map((b) => `${prompt()}${b.cmd}\n${b.raw}`).join('\n');
+  screen.textContent = (text ? text + '\n' : '') + prompt();
+  clear(view).append(h('div', { class: 'terminal' },
+    h('div', { class: 'terminal-note', text: 'Terminal view of the same shell session. State is preserved; /terminal returns to the conversation. (Simulated: the real view is an xterm.js terminal.)' }), screen));
+}
+
+function renderDashboard() {
+  const cards = [['iris', 8, 24], ['fury', 62, 71], ['spitfire', 38, 46], ['tornado', 14, 32]].map(([n, cpu, mem]) => {
+    const down = hostOf(n)?.state !== 'connected';
+    return h('div', { class: 'host-card' + (down ? ' stale' : '') }, h('strong', { text: n }),
+      h('div', { class: 'mini' }, `CPU ${cpu}%`, h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: cpu + '%', background: 'var(--teal)' } }))),
+      h('div', { class: 'mini' }, `Memory ${mem}%`, h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: mem + '%', background: 'var(--blue)' } }))),
+      down ? h('div', { class: 'bad', text: 'Disconnected · data is stale' }) : null);
+  });
+  const view = document.getElementById('view');
+  clear(view).append(h('div', { class: 'blocks' },
+    h('div', { class: 'card' }, h('h3', { text: 'Infrastructure overview' }), h('div', { class: 'host-cards' }, cards),
+      h('h4', { text: 'CPU history · 5-minute sample (simulated)' }),
+      renderLines([{ values: samplePoints(30, 20, 25), colour: 'var(--teal)' }, { values: samplePoints(30, 45, 25), colour: 'var(--blue)' }])),
+    ...state.pins.map((p) => h('div', { class: 'card' }, h('div', { class: 'meta', text: `Pinned · ${p.host}` }), h('h3', { text: p.title }), renderView(p.block))),
+    state.pins.length ? null : h('p', { class: 'muted', text: 'Pin output with the pin icon on a panel or /pin to build a dashboard.' })));
+}
+
+function renderKeys() {
+  const field = (label, value) => h('label', { class: 'field' }, h('span', { text: label }), h('input', { value, readonly: true }));
+  clear(document.getElementById('view')).append(h('div', { class: 'blocks' }, h('div', { class: 'card' },
+    h('h3', { text: 'SSH host configuration' }),
+    field('Name', 'fury'), field('Hostname', 'fury.dublinux.lan'), field('Port', '22'), field('SSH username', USER),
+    field('Identity', 'Shellogue-managed · Ed25519 (server-side, never exported)'), field('Host key', 'Pinned by an administrator · SHA256:… (simulated)'),
+    h('p', { class: 'muted', text: 'Hosts are registered by administrators and users request access to an account on a host; users do not type arbitrary hostnames or upload keys.' }))));
+}
+
+/** Shown to a demo user who has no conversation open yet: one button per demo machine. */
+function renderDemoMachines() {
+  clear(document.getElementById('view')).append(h('div', { class: 'blocks' }, h('div', { class: 'card' },
+    h('h3', { text: 'Demo machines' }),
+    h('p', { text: 'Pick a machine to start. It is created for you in a few seconds, you can do anything you like on it, and it is thrown away after it has sat idle for a while.' }),
+    state.demoWait ? h('div', { class: 'alert warn', role: 'status' },
+      h('strong', { text: 'We are at capacity. ' }), 'Please wait: we will connect you as soon as a machine is free. ',
+      h('span', { text: `You are number ${state.demoWait.position} in the queue.` }), ' ',
+      h('button', { class: 'link', type: 'button', text: 'Cancel', onclick: cancelWaiting })) : null,
+    ...state.demoImages.map((i) => h('p', {}, h('button', { class: 'nav-item host', disabled: !!state.demoBusy, onclick: () => startSandbox(i.key) },
+      state.demoBusy === i.key ? (state.demoWait ? 'Waiting for a free machine…' : 'Starting your sandbox…') : i.label))),
+    state.demoError ? h('p', { class: 'error', role: 'alert', text: state.demoError }) : '',
+    h('p', { class: 'muted', text: 'Demo machines have no internet access and nothing on them is kept.' }))));
+}
+
+function render() {
+  // A terminal belongs to the screen it is on: leaving it (another conversation, the dashboard) ends it.
+  for (const c of state.conversations) if (c.live && c.terminal && !(state.view === 'conversation' && c === active())) c.terminal = false;
+  // The manual panel shows a page from one conversation's host: another conversation or screen closes it.
+  if (helpConv !== null && !(state.view === 'conversation' && active() && active().serverId === helpConv)) { closeHelp(); helpConv = null; }
+  renderNav();
+  updateHeader();
+  if (state.view === 'dashboard') renderDashboard();
+  else if (state.view === 'keys') renderKeys();
+  else if (state.view === 'demo') renderDemoMachines();
+  else renderConversation();
+  renderComposer();
+}
+
+function updateHeader() {
+  const c = active();
+  const title = document.getElementById('title');
+  const sub = document.getElementById('subtitle');
+  const status = document.getElementById('status');
+  if (state.view === 'dashboard') { title.textContent = 'Pinned dashboard'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
+  if (state.view === 'demo') { title.textContent = 'Demo machines'; sub.textContent = 'Temporary machines for trying Shellogue'; status.replaceChildren(); document.getElementById('badge').textContent = ''; return; }
+  if (state.view === 'keys') { title.textContent = 'SSH identities'; sub.textContent = `${USER}`; status.replaceChildren(); return; }
+  title.textContent = c.title;
+  const badge = document.getElementById('badge');
+  badge.textContent = c.live ? 'Live' : 'Demo · simulated data';
+  badge.classList.toggle('live', c.live);
+  if (c.live) {
+    sub.textContent = `${c.account || hostOf(c.host)?.account || ''}@${c.host}:${c.shell.cwd}`;
+    const label = { connected: 'SSH connected', connecting: 'Connecting…', new: 'Not connected yet', disconnected: 'Disconnected' }[c.status] || c.status;
+    status.replaceChildren(h('span', { class: 'dot ' + (c.status === 'connected' ? 'up' : 'down') }), label);
+    return;
+  }
+  sub.textContent = `${USER}@${c.host}:${c.shell.cwd}`;
+  const up = hostOf(c.host).state === 'connected';
+  status.replaceChildren(h('span', { class: 'dot ' + (up ? 'up' : 'down') }), up ? 'SSH connected' : 'Disconnected');
+}
+
+function openConversation(id) {
+  state.activeId = id;
+  state.view = 'conversation';
+  state.selected = null;
+  render();
+  document.getElementById('input')?.focus();
+}
+
+function renderNav() {
+  const nav = clear(document.getElementById('nav'));
+  nav.append(
+    h('div', { class: 'nav-title', text: 'Hosts' }),
+    // A live host appears once per account the user may connect as; demo hosts have no accounts.
+    ...state.hosts.flatMap((x) => (x.live ? x.accounts : [null]).map((acct) => h('button', {
+      class: 'nav-item host' + (state.view === 'conversation' && active().host === x.name && (acct === null || active().account === acct) ? ' current' : ''),
+      title: acct ? `Connect to ${x.name} as ${acct}` : undefined,
+      onclick: () => (x.live ? openHost(x.name, acct) : openConversation((state.conversations.find((k) => k.host === x.name) || conversation(`New conversation on ${x.name}`, x.name)).id)),
+    }, h('span', { class: 'dot ' + (x.live || x.state === 'connected' ? 'up' : 'down') }), acct ? `${acct}@${x.name}` : x.name))),
+    ...(state.live ? [] : [h('div', { class: 'hint', text: 'Demo hosts. Ask an administrator for access to a real host.' })]),
+    ...(state.demoImages.length ? [
+      h('div', { class: 'nav-title', text: 'Demo machines' }),
+      ...state.demoImages.map((i) => h('button', {
+        class: 'nav-item host', disabled: !!state.demoBusy, title: i.host ? 'Open your sandbox' : 'Create a temporary sandbox',
+        onclick: () => startSandbox(i.key),
+      }, h('span', { class: 'dot ' + (i.host ? 'up' : 'down') }), state.demoBusy === i.key ? (state.demoWait ? 'Waiting for a free machine…' : 'Starting your sandbox…') : i.label)),
+      ...(state.demoWait ? [
+        h('div', { class: 'hint', text: `At capacity: you are number ${state.demoWait.position} in the queue.` }),
+        h('button', { class: 'nav-item conv', onclick: cancelWaiting, text: 'Cancel waiting' }),
+      ] : []),
+      h('div', { class: 'hint', text: 'Temporary. Removed after a while idle.' }),
+      ...state.demoImages.filter((i) => i.host).map((i) => h('button', {
+        class: 'nav-item conv', disabled: !!state.demoBusy, title: 'Throw this sandbox away and start a fresh one',
+        onclick: () => startSandbox(i.key, true),
+      }, `Reset ${i.label}`)),
+    ] : []),
+    h('div', { class: 'nav-title', text: 'Conversations' }),
+    ...state.conversations.map((c) => h('button', {
+      class: 'nav-item conv' + (state.view === 'conversation' && state.activeId === c.id ? ' current' : ''), onclick: () => openConversation(c.id),
+    }, c.title)),
+    h('div', { class: 'nav-title', text: 'Workspace' }),
+    h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
+    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/users', text: 'Manage users' }), h('a', { class: 'nav-item conv', href: '/admin/audit', text: 'Audit log' })] : []),
+    h('button', { class: 'nav-item conv' + (state.view === 'keys' ? ' current' : ''), onclick: () => { state.view = 'keys'; render(); }, text: 'Host configuration (demo)' }),
+  );
+}
+
+// ---------- composer and palette ----------
+function renderComposer() {
+  const root = clear(document.getElementById('composer'));
+  if (state.view !== 'conversation') return;
+  const c = active();
+  if (c.live && c.terminal) return; // keys go to the terminal
+  const palette = h('div', { id: 'palette', class: 'palette', role: 'listbox', hidden: true });
+  const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
+  const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
+  const visual = h('button', { class: 'visual-toggle' + (c.visual ? ' on' : ''), title: 'Toggle visualisation (/visual)', onclick: () => { handlers.visual(c); }, text: `Visualisation ${c.visual ? 'ON' : 'OFF'}` });
+  root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, state.aiEnabled ? h('span', { class: 'ok', text: 'AI on' }) : h('span', { class: 'muted', text: 'AI off' })));
+
+  const items = () => {
+    const m = /^\/(\S*)$/.exec(input.value);
+    if (!m) return [];
+    // A command typed out in full needs no suggestions: the palette would only get in the way of Enter and the arrow keys.
+    if (m[1] && findCommand(m[1].toLowerCase())) return [];
+    return matchCommands(m[1]);
+  };
+  const drawPalette = () => {
+    const list = items();
+    palette.hidden = !list.length;
+    state.paletteIndex = Math.min(state.paletteIndex, Math.max(list.length - 1, 0));
+    clear(palette).append(...list.map((x, i) => h('div', {
+      class: 'palette-item' + (i === state.paletteIndex ? ' on' : ''), role: 'option',
+      onmousedown: (e) => { e.preventDefault(); input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); input.focus(); },
+    }, h('code', { text: '/' + x.name }), h('span', { text: x.summary }), h('small', { text: x.args }))));
+  };
+  // Up/Down walk the commands sent in this browser tab (like a shell); your unsent text is kept as the draft.
+  let cursor = commandHistory().length; // "one past the newest" means the draft you are typing
+  let draft = '';
+  const recall = (delta) => {
+    const history = commandHistory();
+    if (cursor === history.length) draft = input.value;
+    cursor = Math.min(Math.max(cursor + delta, 0), history.length);
+    input.value = cursor === history.length ? draft : history[cursor];
+    input.setSelectionRange(input.value.length, input.value.length);
+    drawPalette();
+  };
+  const submit = () => {
+    const text = input.value;
+    if (text.trim()) rememberCommand(text);
+    cursor = commandHistory().length;
+    draft = '';
+    input.value = '';
+    drawPalette();
+    if (text.trim()) route(active(), text);
+    input.focus();
+  };
+  input.addEventListener('input', () => { state.paletteIndex = 0; drawPalette(); });
+  input.addEventListener('keydown', (e) => {
+    const list = items();
+    if (list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      state.paletteIndex = (state.paletteIndex + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length;
+      drawPalette();
+    } else if (list.length && e.key === 'Tab') {
+      e.preventDefault();
+      const x = list[state.paletteIndex];
+      input.value = '/' + x.name + (x.args ? ' ' : '');
+      drawPalette();
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const x = list[state.paletteIndex];
+      if (list.length && input.value !== '/' + x.name) { input.value = '/' + x.name + (x.args ? ' ' : ''); drawPalette(); if (x.args) return; }
+      submit();
+    } else if (e.key === 'ArrowUp' && cursor > 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !input.value.slice(0, input.selectionStart).includes('\n')) {
+      e.preventDefault();
+      recall(-1);
+    } else if (e.key === 'ArrowDown' && cursor < commandHistory().length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !input.value.slice(input.selectionEnd).includes('\n')) {
+      e.preventDefault();
+      recall(1);
+    } else if (e.key === 'Escape') { palette.hidden = true; }
+  });
+  input.focus();
+}
+
+// ---------- command history (this tab only; never stored on the server) ----------
+const HISTORY_KEY = 'shellogue.history';
+const HISTORY_MAX = 200;
+function commandHistory() {
+  try { const v = JSON.parse(sessionStorage.getItem(HISTORY_KEY) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; }
+}
+function rememberCommand(text) {
+  const list = commandHistory();
+  if (list[list.length - 1] !== text) list.push(text);
+  try { sessionStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(-HISTORY_MAX))); } catch { /* storage unavailable: history is just not kept */ }
+}
+
+// ---------- live hosts: real shells over a WebSocket ----------
+let socket = null;
+let socketReady = null;
+const MAX_DISPLAY = 1024 * 1024; // the page keeps at most 1 MiB of a command's output (nothing is stored on the server yet)
+
+const csrfHeaders = () => (state.me ? { [state.me.csrf.header]: state.me.csrf.token, 'Content-Type': 'application/json' } : {});
+
+function connectSocket() {
+  if (socket && socket.readyState === WebSocket.OPEN) return Promise.resolve(socket);
+  if (socketReady) return socketReady;
+  socketReady = new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/shell`);
+    ws.onopen = () => { socket = ws; socketReady = null; resolve(ws); };
+    ws.onmessage = (e) => { try { onServerMessage(JSON.parse(e.data)); } catch { /* ignore malformed frames */ } };
+    ws.onerror = () => { socketReady = null; reject(new Error('connection failed')); };
+    ws.onclose = () => {
+      socket = null;
+      socketReady = null;
+      for (const c of state.conversations.filter((x) => x.live)) {
+        c.status = 'disconnected';
+        for (const b of c.blocks) if (b.type === 'out' && b.running) failBlock(b, 'The connection to Shellogue was lost.');
+      }
+      updateHeader();
+    };
+  });
+  return socketReady;
+}
+
+function sendMessage(msg) {
+  return connectSocket().then((ws) => ws.send(JSON.stringify(msg)));
+}
+
+const liveConv = (serverId) => state.conversations.find((c) => c.serverId === serverId);
+
+function attach(conv) {
+  conv.status = 'connecting';
+  updateHeader();
+  sendMessage({ t: 'attach', conv: conv.serverId }).catch(() => { conv.status = 'disconnected'; updateHeader(); note(conv, 'Not connected', 'Could not reach the Shellogue server.', 'error'); });
+}
+
+function runLive(conv, text, force = false, plain = false) {
+  if (!force) addBlock(conv, { type: 'cmd', text });
+  if ([...conv.blocks].some((b) => b.type === 'out' && b.running)) {
+    return note(conv, 'A command is already running', 'Wait for it to finish, or type /stop to interrupt it.', 'error');
+  }
+  const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started: new Date(), running: true, dataset: null, view: 'raw', live: true, truncated: false, plain });
+  armQuiet(conv, block);
+  sendMessage({ t: 'run', conv: conv.serverId, id: String(block.id), cmd: text, ...(force ? { force: true } : {}) }).catch(() => failBlock(block, 'Could not reach the Shellogue server.'));
+}
+
+// A program that waits for input prints nothing and never ends. If a command has been silent for a while, say what might be going on.
+const QUIET_MS = 8000;
+function armQuiet(conv, block) {
+  clearTimeout(block.quietTimer);
+  if (!block.running || block.hinted) return;
+  block.quietTimer = setTimeout(() => {
+    if (!block.running || block.hinted) return;
+    block.hinted = true;
+    note(conv, 'Still running, nothing printed for a while', () => h('div', {},
+      h('p', { text: 'If it is waiting for you to type something, it needs a terminal: the conversation cannot send keys to a running program. Otherwise it is just slow.' }),
+      h('div', { class: 'toolbar' },
+        h('button', { class: 'chip primary', text: 'Open a terminal', onclick: () => openTerminal(conv) }),
+        h('button', { class: 'chip', text: 'Stop it', onclick: () => interrupt(conv) }))));
+  }, QUIET_MS);
+}
+
+/** This program needs a terminal (or has before). Offer it instead of running it here. */
+function offerTerminal(conv, program, command, learned) {
+  note(conv, `${program} needs a terminal`, () => h('div', {},
+    h('p', { text: learned
+      ? `${program} has failed here before for want of a terminal, so it was not run. Open it in a terminal, or run it here anyway.`
+      : `${program} is an interactive or full-screen program. The conversation has no terminal, so it would fail or wait for keys that never come.` }),
+    h('div', { class: 'toolbar' },
+      h('button', { class: 'chip primary', text: 'Open in terminal', onclick: () => openTerminal(conv, command) }),
+      h('button', { class: 'chip', text: 'Run here anyway', onclick: () => runLive(conv, command, true) }))));
+}
+
+/** It ran and failed in a way that says it needed a terminal. */
+function offerTerminalAfterFailure(conv, info, command) {
+  note(conv, `${info.program} needed a terminal`, () => h('div', {},
+    h('p', {}, 'It failed with: ', h('code', { text: info.evidence })),
+    h('p', { text: info.learned ? 'Shellogue will offer the terminal first next time on this host.' : 'This kind of program does not always need one, so Shellogue will not assume it next time.' }),
+    h('div', { class: 'toolbar' }, h('button', { class: 'chip primary', text: 'Run in terminal', onclick: () => openTerminal(conv, command) }))), 'error');
+}
+
+function interrupt(conv) {
+  sendMessage({ t: 'interrupt', conv: conv.serverId }).catch(() => {});
+}
+
+let pendingRefresh = new Set();
+function scheduleRefresh(block) {
+  if (pendingRefresh.has(block)) return;
+  pendingRefresh.add(block);
+  requestAnimationFrame(() => { pendingRefresh.delete(block); refreshBlock(block); scrollToEnd(); });
+}
+
+function failBlock(block, message) {
+  clearTimeout(block.quietTimer);
+  block.running = false;
+  block.exit = -1;
+  block.durationMs = performance.now() - block.t0 || 0;
+  refreshBlock(block);
+  const conv = state.conversations.find((c) => c.blocks.includes(block));
+  if (conv) note(conv, 'Command did not complete', message, 'error');
+}
+
+function onServerMessage(m) {
+  const conv = liveConv(m.conv);
+  switch (m.t) {
+    case 'attached':
+      if (!conv) return;
+      conv.status = 'connected';
+      if (m.cwd) conv.shell.cwd = m.cwd;
+      if (m.fresh && conv.blocks.some((b) => b.type === 'out')) note(conv, 'New shell started', 'The previous shell is gone, so its working directory and environment were reset. Earlier output below is history only.');
+      updateHeader();
+      renderNav();
+      break;
+    case 'out': {
+      const block = conv?.blocks.find((b) => String(b.id) === m.id);
+      if (!block) return;
+      if (block.raw.length < MAX_DISPLAY) {
+        block.raw += sanitizeOutput(m.data);
+        if (block.raw.length >= MAX_DISPLAY) { block.raw = block.raw.slice(0, MAX_DISPLAY); block.truncated = true; }
+      } else block.truncated = true;
+      scheduleRefresh(block);
+      armQuiet(conv, block);
+      break;
+    }
+    case 'needs-terminal': {
+      const block = conv?.blocks.find((b) => String(b.id) === m.id);
+      if (!block) return;
+      clearTimeout(block.quietTimer);
+      conv.blocks.splice(conv.blocks.indexOf(block), 1); // it never ran: no output block
+      mounted.get(block.id)?.remove();
+      mounted.delete(block.id);
+      offerTerminal(conv, m.program, block.cmd, !!m.learned);
+      break;
+    }
+    case 'end': {
+      const block = conv?.blocks.find((b) => String(b.id) === m.id);
+      if (!block) return;
+      clearTimeout(block.quietTimer);
+      block.running = false;
+      block.exit = m.exit;
+      block.durationMs = m.ms;
+      if (m.cwd) conv.shell.cwd = m.cwd;
+      block.dataset = block.truncated || block.plain ? null : (m.dataset || null); // made on the server by a recipe, from the same output; none for a \\command
+      block.view = conv.visual && block.dataset ? 'native' : 'raw';
+      refreshBlock(block);
+      if (block.truncated) note(conv, 'Output truncated in the page', 'Only the first 1 MiB is shown, and it is not stored anywhere else yet.');
+      if (m.note) note(conv, m.exit === 130 ? 'Interrupted' : 'Shell note', m.note, m.exit === 130 ? undefined : 'error');
+      if (m.needsTerminal) offerTerminalAfterFailure(conv, m.needsTerminal, block.cmd);
+      updateHeader();
+      scrollToEnd();
+      break;
+    }
+    case 'error': {
+      if (conv) {
+        const running = conv.blocks.find((b) => String(b.id) === m.id && b.running);
+        if (running) { running.running = false; running.exit = -1; refreshBlock(running); }
+        if (['AUTH_FAILED', 'HOST_KEY_CHANGED', 'UNREACHABLE', 'REFUSED', 'NO_ACCESS'].includes(m.kind)) conv.status = 'disconnected';
+        updateHeader();
+        note(conv, m.kind === 'HOST_KEY_CHANGED' ? 'Host key changed: connection blocked' : 'Error', m.message, 'error');
+      }
+      break;
+    }
+    default:
+  }
+}
+
+/** What demo machines this user may start (404 when demo sandboxes are not enabled, 403 for everyone else). */
+async function loadDemoImages() {
+  const r = await fetch('/api/demo', { cache: 'no-store' }).catch(() => null);
+  state.demoImages = r && r.ok ? (await r.json()).images || [] : [];
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Creates (or reuses, or with reset replaces) the user's sandbox, then opens a shell on it. When every machine is in
+ * use the server answers 202 with a place in the queue; this asks again every few seconds and connects as soon as it is
+ * this user's turn and a machine is free.
+ */
+async function startSandbox(key, reset = false) {
+  if (state.demoBusy) return;
+  state.demoBusy = key;
+  state.demoError = '';
+  state.demoWait = null;
+  render();
+  try {
+    let first = true;
+    for (;;) {
+      const r = await fetch(`/api/demo/${encodeURIComponent(key)}/${reset && first ? 'reset' : 'start'}`, { method: 'POST', headers: csrfHeaders() });
+      first = false;
+      if (state.demoBusy !== key) return; // cancelled while the request was in flight
+      if (r.status === 202) {
+        state.demoWait = await r.json();
+        render();
+        await sleep(4000);
+        if (state.demoBusy !== key) return;
+        continue;
+      }
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.message || 'The sandbox could not be started. Please try again in a moment.');
+      }
+      const j = await r.json();
+      await loadDemoImages();
+      const hosts = await fetch('/api/hosts', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : []));
+      for (const x of hosts) {
+        if (!state.hosts.some((k) => k.live && k.name === x.name)) state.hosts.push({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true });
+      }
+      if (reset) {
+        // A new container has a new shell: forget the old conversation's attachment so it reconnects.
+        for (const c of state.conversations) if (c.live && c.host === j.host) c.status = 'disconnected';
+      }
+      state.demoBusy = null;
+      state.demoWait = null;
+      state.view = 'conversation';
+      openHost(j.host, j.account);
+      return;
+    }
+  } catch (e) {
+    state.demoBusy = null;
+    state.demoWait = null;
+    state.demoError = e.message;
+    if (!state.conversations.length) state.view = 'demo';
+    render();
+  }
+}
+
+/** Leaves the queue. */
+function cancelWaiting() {
+  state.demoBusy = null;
+  state.demoWait = null;
+  fetch('/api/demo/cancel', { method: 'POST', headers: csrfHeaders() }).catch(() => {});
+  render();
+}
+
+/** Creates a conversation on a live host (server side), or throws. */
+async function createLive(name, account) {
+  const r = await fetch('/api/conversations', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ host: name, account }) });
+  if (!r.ok) throw new Error(String(r.status));
+  return addLive(await r.json());
+}
+
+/** Opens the conversation for a live host, creating the first one if needed. */
+function openHost(name, account) {
+  const acct = account || hostOf(name)?.accounts?.[0];
+  const existing = state.conversations.find((c) => c.live && c.host === name && c.account === acct);
+  if (existing) return openLive(existing);
+  createLive(name, acct).then(openLive).catch(() => note(active(), 'Could not open a conversation', `You may not have access to ${acct}@${name}.`, 'error'));
+}
+
+function addLive(j) {
+  const c = conversation(j.title, j.host);
+  c.live = true;
+  c.account = j.account;
+  c.serverId = j.id;
+  c.shell.cwd = '';
+  return c;
+}
+
+function openLive(c) {
+  openConversation(c.id);
+  if (c.status === 'new' || c.status === 'disconnected') attach(c);
+}
+
+async function loadLive() {
+  const [hosts, convs] = await Promise.all([
+    fetch('/api/hosts', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
+    fetch('/api/conversations', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
+  ]);
+  // A demo user starts with no machines: the demo machine buttons are the whole point, so stay live.
+  if (!hosts.length && !state.me?.demo) return false;
+  state.live = true;
+  state.hosts = hosts.map((x) => ({ name: x.name, hostname: x.hostname, accounts: x.accounts || [], account: (x.accounts || [])[0] || '', state: 'connected', live: true }));
+  state.conversations = [];
+  for (const c of convs) addLive(c);
+  return true;
+}
+
+// ---------- build version and refresh check ----------
+// The first answer is the build this page came from; a later, different one means a deploy happened.
+let pageVersion = null;
+
+function gotVersion(v) {
+  if (pageVersion === null) {
+    pageVersion = v;
+    document.getElementById('ver').textContent = 'Version ' + v.replace(/^v(?=\d)/, '');
+  }
+  document.getElementById('upd').hidden = pageVersion === v;
+}
+
+function checkVersion() {
+  fetch('/api/version', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j && typeof j.v === 'string') gotVersion(j.v); })
+    .catch(() => {}); // offline or restarting: try again next time
+}
+
+document.getElementById('updGo').addEventListener('click', () => {
+  const busy = state.conversations.some((c) => c.blocks.some((b) => (b.type === 'out' && b.running) || (b.type === 'watch' && b.running)));
+  if (busy && !confirm('Commands or watches are still running in this demo. Refreshing discards them. Refresh anyway?')) return;
+  location.reload();
+});
+checkVersion();
+setInterval(() => { if (!document.hidden) checkVersion(); }, 30000);
+
+mountHelp({ csrf: () => csrfHeaders(), conv: () => helpConv });
+
+// One request only: two parallel ones can each create a CSRF token and the loser's token is then refused.
+const meReady = fetch('/api/me', { cache: 'no-store', headers: { Accept: 'application/json' } })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((me) => { state.me = me; return me; })
+  .catch(() => null);
+
+// ---------- who is signed in ----------
+meReady.then((me) => {
+    if (!me) return;
+    const who = document.getElementById('who');
+    who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));
+    if (me.expiresAt) {
+      // A self-service demo account ends at a fixed time; say how long is left, and keep it current.
+      const left = h('span', { class: 'muted' });
+      const tick = () => {
+        const ms = new Date(me.expiresAt) - Date.now();
+        const mins = Math.max(0, Math.round(ms / 60000));
+        left.textContent = ms <= 0 ? 'Demo ended' : `Demo ends in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm'}`;
+      };
+      tick();
+      setInterval(tick, 30000);
+      who.append(left);
+    }
+    if (me.admin) who.append(h('a', { href: '/admin/users', text: 'Manage users' }));
+    who.append(h('button', { type: 'button', text: 'Sign out', onclick: () => {
+      fetch('/logout', { method: 'POST', headers: { [me.csrf.header]: me.csrf.token } }).finally(() => { location.href = '/login?out'; });
+    } }));
+    document.getElementById('notice').hidden = !me.warnings.includes('single-admin');
+  })
+  .catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+
+// ---------- boot ----------
+function startDemo() {
+  state.live = false;
+  state.hosts = HOSTS.map((x) => ({ ...x }));
+  state.conversations = [];
+  const first = conversation('General administration', 'iris');
+  conversation('Backup checks', 'fury');
+  conversation('Diagnostics', 'iris');
+  state.activeId = first.id;
+  render();
+}
+
+(async () => {
+  await meReady;
+  let live = false;
+  try { live = await loadLive(); } catch { /* fall back to the demo */ }
+  if (!live) return startDemo();
+  if (state.me?.demo) await loadDemoImages();
+  let first = state.conversations[0];
+  if (!first && !state.hosts.length) {
+    // A demo user with no sandbox yet: show the demo machines instead of an empty shell.
+    state.hosts = [];
+    state.view = 'demo';
+    return render();
+  }
+  if (!first) {
+    try { first = await createLive(state.hosts[0].name, state.hosts[0].account); } catch { return startDemo(); }
+  }
+  state.activeId = first.id;
+  render();
+  openLive(first);
+})();

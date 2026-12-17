@@ -1,0 +1,25 @@
+# Checks only; no deploy. Every stage's exit gate must pass here.
+# No Node.js: the checkout is a plain git clone, and builds run inside Docker.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: docker-cli
+    steps:
+      - name: Check out, build, test and scan
+        run: |
+          apk add --no-cache git
+          host="${{ github.server_url }}"
+          git clone "${host%%://*}://token:${{ github.token }}@${host#*://}/${{ github.repository }}.git" work
+          cd work
+          git checkout "${{ github.sha }}"
+          docker build -f Dockerfile.ci --target test .
+          docker build -f Dockerfile.ci --target secret-scan .

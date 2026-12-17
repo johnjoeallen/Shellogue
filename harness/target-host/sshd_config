@@ -1,0 +1,8 @@
+Port 22
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+# Certificate-trusting variant: mount a CA public key and uncomment.
+#TrustedUserCAKeys /etc/ssh/trusted_ca.pub

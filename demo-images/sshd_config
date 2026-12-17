@@ -1,0 +1,19 @@
+# Demo sandbox sshd: key authentication only, one user, no root.
+Port 2222
+HostKey /etc/ssh/ssh_host_ed25519_key
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+AllowUsers demo
+# PAM is off: its session modules need audit and login-uid access that an unprivileged container does not have.
+UsePAM no
+PermitEmptyPasswords no
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+PrintMotd no
+ClientAliveInterval 30
+ClientAliveCountMax 4
+LogLevel INFO

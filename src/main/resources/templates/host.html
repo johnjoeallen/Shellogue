@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · host</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main class="wide">
+    <h1 th:text="${host.name()}">host</h1>
+    <p><a th:href="@{/admin/hosts}">All hosts</a></p>
+    <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
+    <div class="alert ok" th:if="${notice != null}" th:text="${notice}">notice</div>
+    <p><span th:text="${host.hostname() + ':' + host.port()}">host:22</span></p>
+    <p>Pinned host key: <code th:text="${host.hostKeyFingerprint()}">SHA256:</code></p>
+    <form method="post" th:action="@{/admin/hosts/{id}/check(id=${host.id()})}"><button type="submit">Check the host key now</button></form>
+
+    <h2>Accounts users may connect as</h2>
+    <p class="muted">Only accounts listed here can ever be granted. <code>root</code> is not allowed.</p>
+    <ul>
+      <li th:each="a : ${accounts}">
+        <code th:text="${a}">account</code>
+        <form method="post" th:action="@{/admin/hosts/{id}/accounts/remove(id=${host.id()})}" style="display:inline">
+          <input type="hidden" name="account" th:value="${a}">
+          <button type="submit" style="background:var(--panel-2)">Remove</button>
+        </form>
+      </li>
+    </ul>
+    <p class="muted" th:if="${accounts.isEmpty()}">None yet.</p>
+    <form method="post" th:action="@{/admin/hosts/{id}/accounts(id=${host.id()})}">
+      <label for="newaccount">Add an account</label>
+      <input id="newaccount" name="account" type="text" autocomplete="off" required>
+      <button type="submit">Add account</button>
+    </form>
+
+    <h2>Who may connect as which account</h2>
+    <table th:if="${!grants.isEmpty()}">
+      <thead><tr><th>Shellogue user</th><th>Connects as</th><th></th></tr></thead>
+      <tbody>
+        <tr th:each="g : ${grants}">
+          <td th:text="${g.user().username()}">user</td>
+          <td><code th:text="${g.account()}">account</code></td>
+          <td>
+            <form method="post" th:action="@{/admin/hosts/{id}/revoke(id=${host.id()})}">
+              <input type="hidden" name="userId" th:value="${g.user().id()}">
+              <input type="hidden" name="account" th:value="${g.account()}">
+              <button type="submit" style="background:var(--panel-2)">Remove and end their shells</button>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="muted" th:if="${grants.isEmpty()}">Nobody yet.</p>
+    <form method="post" th:action="@{/admin/hosts/{id}/grant(id=${host.id()})}" th:if="${!accounts.isEmpty()}">
+      <label for="userId">Shellogue user</label>
+      <select id="userId" name="userId" style="width:100%;padding:9px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--line)">
+        <option th:each="u : ${candidates}" th:value="${u.id()}" th:text="${u.username()}">user</option>
+      </select>
+      <p>May connect as:</p>
+      <label th:each="a : ${accounts}" style="display:block"><input type="checkbox" name="account" th:value="${a}"> <code th:text="${a}">account</code></label>
+      <button type="submit">Grant</button>
+    </form>
+
+    <h2>Installing keys on the host</h2>
+    <p class="muted">Each user has one key for this host. It is added to <code>~/.ssh/authorized_keys</code> of every account they are granted, tagged <code>shellogue:&lt;user&gt;</code>. Other lines in those files are never touched.</p>
+    <div th:if="${host.managementAccount() != null}">
+      <p>Management account: <code th:text="${host.managementAccount()}">account</code>. Shellogue installs keys when you grant or remove access, or on demand:</p>
+      <form method="post" th:action="@{/admin/hosts/{id}/install(id=${host.id()})}"><button type="submit">Install keys now</button></form>
+      <p>One-off setup on the host, as root. Download the script for this host, read it, and run it there:</p>
+      <p><a th:href="@{/admin/hosts/{id}/enable-management.sh(id=${host.id()})}">Download the setup script</a>, then <code th:text="'sudo sh ' + 'shellogue-enable-management-' + ${host.name()} + '.sh'">sudo sh script.sh</code></p>
+      <p class="muted">It creates <code th:text="${host.managementAccount()}">account</code> only if it does not already exist, installs <code th:text="${helper}">helper</code>, lets that account run only that helper through sudo, and authorises <strong>your</strong> admin key. It is safe to run again, and each administrator downloads their own copy. Prefer to do it by hand? The pieces are <a th:href="@{/admin/provisioner/shellogue-authkeys}">the helper</a>, the sudoers line <code th:text="${host.managementAccount() + ' ALL=(root) NOPASSWD: ' + helper + ' *'}">sudoers</code>, and your key: <code th:text="${adminKey}">ssh-ed25519 AAAA…</code></p>
+    </div>
+    <div th:if="${host.managementAccount() == null}">
+      <p>This host has no management account, so install each line below yourself.</p>
+      <p th:each="g : ${grants}"><span th:text="${g.user().username() + ' as ' + g.account()}">user as account</span><br><code th:text="${g.authorizedKey()}">ssh-ed25519 AAAA…</code></p>
+    </div>
+    <form method="post" th:action="@{/admin/hosts/{id}/management(id=${host.id()})}">
+      <label for="mgmt">Management account</label>
+      <input id="mgmt" name="account" type="text" autocomplete="off" th:value="${host.managementAccount()}" placeholder="blank: install keys by hand">
+      <button type="submit">Save</button>
+    </form>
+
+    <h2>Remove this host</h2>
+    <form method="post" th:action="@{/admin/hosts/{id}/delete(id=${host.id()})}">
+      <button type="submit" style="background:#8a3b37">Delete host and end all its shells</button>
+    </form>
+  </main>
+</body>
+</html>

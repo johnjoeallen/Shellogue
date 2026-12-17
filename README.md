@@ -1,3 +1,288 @@
-# shellogue
+<p align="center"><img src="src/main/resources/static/logo.svg" alt="Shellogue" width="360"></p>
+
+# Shellogue
 
 Beyond the command line. Command. Converse. Visualise.
+
+A self-hosted, browser-based SSH workspace that presents shell sessions as conversations rather than continuous terminal screens. You run ordinary shell commands, inspect each result as an independent output block, manage several servers, optionally visualise the data, and call an AI assistant only when you ask.
+
+**A shell first. A visualisation workspace when required. An AI assistant on demand.**
+
+Shellogue is fully functional without an AI provider, an API key or any external AI service. Remote hosts need only standard SSH access; no agent is installed on them.
+
+> **Status: early development.** What exists today is the account system, host inventory with pinned keys, real persistent SSH shells, and a UI that falls back to simulated data when you have no hosts. There is no signer, approval flow, monitoring on live hosts or AI yet. See [What works today](#what-works-today).
+>
+> The interface screenshots below are of the running application, connected over SSH to a real host. The dashboard and AI approval images, and the diagrams, are still design mock-ups of features that are not built yet, and are labelled as such.
+
+![A df -h response drawn as capacity bars for each mount point, with hosts and conversations in the sidebar](docs/images/ui-disk-utilisation.png)
+
+*A `df -h` response with visualisation on: commands on the right, output blocks on the left.*
+
+## How it works
+
+The interface resembles a messaging app. Your commands appear on the right and the responses on the left. Each response records its host, timestamp, duration, exit status and the original output, and output streams in as it arrives.
+
+| You type | It goes to | Example |
+| --- | --- | --- |
+| An ordinary command | The remote shell | `df -h` |
+| `/` | The application command palette | `/visual` |
+| `?` | The optional AI assistant | `? why is /var full` |
+
+- Ordinary commands never touch AI. Registered slash commands are handled locally.
+- Unknown slash input, such as `/usr/bin/java -version`, goes to the shell.
+- A leading `\` forces literal shell execution, for example `\/visual` or `\? `. It also turns off rendering for that command: `\cat README.md` or `\df -h` runs normally and shows plain text, with no document, table or chart.
+- Typing `/` opens a searchable palette with help and argument hints. `?` calls the AI only when submitted as a request.
+
+![The command palette after typing a slash, listing /help, /hosts, /connect, /disconnect, /sessions, /visual, /terminal, /chart and /table](docs/images/ui-command-discovery.png)
+
+*Typing `/` opens the command palette.*
+
+### Persistent sessions
+
+Each conversation owns one persistent remote shell, so the working directory, environment, functions and shell options carry from one command to the next:
+
+```
+> cd /var/log
+> pwd
+  /var/log
+> export APP_ENV=production
+> echo "$APP_ENV"
+  production
+```
+
+You can switch conversations without closing the remote sessions. A lost connection or restart may end the shell state; the history stays, and the interface says plainly when the live shell is no longer attached.
+
+### Visualisation
+
+Visualisation is off by default, independent of AI, and toggled per conversation with `/visual`. It changes how later output is shown, not what runs or how earlier blocks look.
+
+- Deterministic **recipes** turn a command's output into a typed dataset. A recipe is a small JSON file: which commands it applies to, a short pipeline of steps, and how to draw the result. The server runs them when a command ends (so they are tested in CI), and the page only draws datasets. See [Visualisation recipes](docs/visualisation-recipes.md).
+- Renderers are native components (capacity bars, a memory donut, device trees, sortable tables, bar charts and live line plots), never generated JavaScript or HTML.
+- Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
+- Trees (device lists, JSON files) open and close: click an arrow or its row, or tab to it and press Enter or Space; Expand all and Collapse all sit above. A tree of up to 60 nodes opens fully; a larger one opens two levels, so a big file is not a wall of rows.
+- Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart, Tree and Document buttons or `/chart`, `/table`, `/tree` and `/render`.
+
+Commands with a visualisation today. The match is on the command's first word, then the output must have the expected shape; otherwise it stays raw text.
+
+| Command | Shown as | Requirements |
+| --- | --- | --- |
+| `df -h` | Capacity bars per mount point, with used, size and free under each, and an arrow for the other columns | The standard table. `df -i` and `df -T` are not recognised. |
+| `free -h` | A ring of memory used against total, with used and available | Any of `-b`, `-k`, `-m`, `-g` or `-h`. |
+| `lsblk -J` | Expandable tree of block devices | Needs the JSON flag. Plain `lsblk` stays text. |
+| `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
+| `ip -j addr` (also `link`, `-json`) | Sortable table of interfaces: state, MTU, MAC, first address | Needs the JSON flag. Plain `ip addr` stays text. |
+| `cat`, `bat` / `batcat` or `head -n N` on one `.md` or `.markdown` file | A rendered document: headings, lists, task lists, code, tables, quotes, links | Exactly one file and no other flags (`bat` may have `--plain`, `-p`, `-P`, `--paging=never`, `--color=never`). A pipe, a redirect, several files or `cat -n` stays text, because the text is no longer the file. |
+| the same on a `.json` file | Tree of any JSON that opens and closes: an arrow on every object and list, with Expand all and Collapse all | Must parse as JSON. |
+| the same on a `.csv` or `.tsv` file | Sortable table; columns that are all numbers become numbers | Every row must have the same number of fields as the header. |
+
+![Network interfaces from ip -j addr as a table of interface, state, MTU, MAC and first address](docs/images/ui-network-interfaces.png)
+
+*`ip -j addr`, drawn by a recipe: this one is a short JSON file, not code.*
+
+### Files as documents, and /render
+
+`cat README.md` with visualisation on shows the file as a document rather than as marked-up text, and `cat data.csv` or `cat package.json` as a table or a tree. The extension on the one file you named decides, and the raw text is always one click away on the Raw button.
+
+![A README drawn as a document: headings, nested bullets, task boxes, a quote, a code block with its language, an aligned table, and a link](docs/images/ui-markdown.png)
+
+If the command does not say what the text is (`curl -s https://…/README`, or a file with no extension), say so afterwards: `/render md`, `/render json`, `/render csv` or `/render tsv` reads the last output (or the selected one) as that, without running anything again. `/render` on its own shows the structured view a block already has. `/render` needs visualisation on, like `/chart`, and refuses output that was cut off at the size limit, so you never see half a file presented as the whole.
+
+![cat data.csv drawn as a sortable table with numbers right-aligned, below a cat -n of the README left as raw text](docs/images/ui-csv-file.png)
+
+A markdown file is untrusted text, so it is never turned into HTML. The server parses it with [commonmark-java](https://github.com/commonmark/commonmark-java) (CommonMark with GitHub tables, strikethrough and task lists) into plain data, and the page draws that data with fixed components, inserting every string as text. Raw HTML in a file is shown as text, never run, and HTML comments are dropped. A link keeps its address only if it is `http` or `https` (a `javascript:` address, a relative path or anything else leaves just the words), links open in a new tab with `noopener noreferrer`, and images are never fetched: they show as `[image] alt text` with a link. A document over 256 KiB, or one with an extreme number of nodes or levels of nesting, is shown as text.
+
+Adding a command is adding a file, not code: a recipe in `src/main/resources/visualisers/`, or in a directory named by `SHELLOGUE_VISUAL_RECIPES_DIR` (which can replace a built-in one). The language has no loops or code, every run has time and size limits, and a recipe that does not fit the output shows the raw text. [Visualisation recipes](docs/visualisation-recipes.md) is the reference, with a worked example (`ss`).
+
+With visualisation off, output stays as raw text, with a copy button:
+
+![Raw df output as plain text with a copy button, and Visualisation OFF under the command box](docs/images/ui-raw-output-toolbar.png)
+
+With it on, recognised output is drawn natively:
+
+| Memory (`free -h`) | Devices (`lsblk -J`) |
+| --- | --- |
+| ![A memory ring showing 15% of 123 GiB used, with used and available](docs/images/ui-memory.png) | ![A device tree of nvme0n1 and its seven partitions, with sizes and mount points](docs/images/ui-block-devices.png) |
+
+Earlier output can be converted afterwards without re-running anything. Here `ps` was run first with visualisation off, then `/visual` and `/chart bar` turned it into a chart:
+
+![A bar chart of process memory for sshd-session, sshd, ps and bash, converted from earlier ps output](docs/images/ui-retrospective-chart.png)
+
+The pipeline is deterministic. Raw output is always stored, and anything that does not parse into a valid dataset stays a raw text block:
+
+![Flow from SSH command output through the raw store, format detection and adapters to a typed dataset, then tables, charts and trees, or a raw text block](docs/images/diagram-visualisation-pipeline.png)
+
+| Command | Renderer |
+| --- | --- |
+| `df -h` | Capacity bars and table |
+| `free -m` | Memory breakdown |
+| `lsblk -J` | Device tree |
+| `ps` | Sortable table and bar chart |
+| `cat` / `bat` / `head` on `.md`, `.json`, `.csv`, `.tsv` | Document, tree, sortable table |
+| `du`, `ss`, `vmstat`, `journalctl -o json`, `docker stats`, `git diff` | Planned |
+
+### Slash commands
+
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+
+### Manual pages: /man and /info
+
+`/man ls`, `/man 5 passwd` and `/info coreutils "ls invocation"` open the host's own manual in a panel beside the conversation, so you can read about a command while you build it. They read from the connected host, so they show what is installed there (and say so if `man` or `info` is not installed). Cross-references are links: `date(1)` opens that page, an Info menu entry or `*note` opens that node, web addresses open in a new tab, and Info's Prev, Up and Next sit above the text. Back and Forward step through what you have read; Esc or the cross closes the panel.
+
+![The manual page for ls in a panel beside the conversation, with SEE ALSO references and web addresses as links](docs/images/ui-man-panel.png)
+
+![An Info node for ls in the panel, with its menu entries as links and Up and Next buttons](docs/images/ui-info-panel.png)
+
+It runs a fixed `man` or `info` command on a separate channel of the conversation's SSH connection, so it works while a command is running and never touches the shell's variables or markers. Only plain names are accepted (letters, digits and `. _ + -`; section and node names are checked the same way), checked in the page and again on the server, so nothing you type is ever passed to a shell. Output is cleaned of escape sequences, cut at 2 MiB, shown as text only, and each request is limited per user and written to the audit log as `help.view`. It works in restricted mode too, because it can run nothing but that fixed command.
+
+### Terminal mode
+
+`/terminal` opens a real terminal for full-screen programs such as `vim`, `top`, `htop` and `nano`: xterm.js in the browser, a pseudo-terminal on the host, with resize, colours and the mouse.
+
+![htop running in the terminal view, with a Close terminal button above it](docs/images/ui-terminal.png)
+
+It is a separate shell on its own SSH connection, started in the conversation's current directory. It does not share the conversation's variables or aliases, stopping a command in the conversation never affects it, and closing it (or reloading the page) stops whatever is running in it. Users can hold five at once. It checks access on every message, so removing a user's access closes it at once.
+
+You rarely need to ask for it. Shellogue notices when a command needs a terminal:
+
+![A prompt saying vi needs a terminal, with Open in terminal and Run here anyway buttons](docs/images/ui-terminal-offer.png)
+
+- **Before running**, a single command such as `vim`, `htop`, `nano`, `tmux` or `python3` with no arguments is not run; you are offered the terminal, or "Run here anyway". Non-interactive forms such as `top -b`, `tmux ls` and `python3 script.py` run normally.
+- **After a failure** that says it needed a terminal ("not a tty", "TERM environment variable not set", "a terminal is required"), you are offered "Run in terminal", and the program's name is remembered for that host so the terminal is offered first next time. Only the name is kept, never its arguments, and shells, interpreters and `sudo`, `git`, `docker` and similar are never remembered. Administrators can review and remove what was learned under *Terminal programs* in the admin pages.
+- **A command that goes quiet** for eight seconds gets a note offering a terminal or Stop.
+
+Nothing is re-run for you. **The audit log records that a terminal was opened and closed, not what was typed or shown in it**, because passwords are typed there; in restricted mode (`SHELLOGUE_RESTRICT_COMMANDS=true`) the terminal is refused. See [ADR 0008](docs/adr/0008-terminal.md).
+
+### Monitoring and dashboards
+
+`/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
+
+![Design mock-up, not yet built: a pinned dashboard with four host cards and a CPU history line chart](docs/images/ui-dashboard.png)
+
+*Design mock-up. Dashboards are not built yet.*
+
+### Optional AI
+
+`?` asks the assistant to explain output or investigate and carry out a task, using the same execution and visualisation services a user has. It does not claim success until execution and verification succeed.
+
+- Modifications, deletion, package installs, service restarts and privileged operations need your approval, bound to the exact host, identity, operation and arguments. The approval screen shows the real command.
+- Remote output is treated as untrusted data, never as instructions.
+- Command output is never sent to a provider automatically. You choose and can redact what leaves the application.
+- Providers are configurable: OpenAI-compatible endpoints, local models or enterprise gateways.
+
+![Design mock-up, not yet built: an AI investigation of /tmp with 4.8 GiB recoverable and buttons to review paths and commands, approve or cancel](docs/images/ui-ai-approval.png)
+
+*Design mock-up. The AI shows what it found and waits for approval before anything that changes the host. The AI assistant is not built yet.*
+
+## Security model
+
+Shellogue is remote code execution as a service, so access control comes first.
+
+![Browser to gateway over HTTPS, then authorisation policy, a per-user SSH identity, and SSH public-key authentication to hosts iris, fury and tornado](docs/images/diagram-access-path.png)
+
+- **Separate identities.** Signing in to the web app and authenticating to a host are different things. Shellogue holds a per-user, per-host key generated server-side; you do not upload keys. Hosts need no password authentication.
+- **Admin-registered hosts.** Users choose from a catalogue and cannot type arbitrary hostnames. Each host has an allowlist of accounts, and `root` is denied by default. Host keys are pinned by an admin.
+- **Approval before access.** A user requests access to a host and account; a different person approves the exact request.
+- **A separate signer.** Key operations happen in a separate process that signs only for a grant carrying a verifiable approval, so a compromised web app cannot mint access. A compromised gateway can still use credentials that are already unlocked, which is a material risk.
+- **Block, revoke and delete are different operations.** Block is immediate and reversible, revoke removes remote access, and delete is allowed only after revocation is confirmed.
+- **Defence in depth in the web app.** TLS, secure cookies, CSRF protection, a strict Content Security Policy, session revocation, WebSocket origin checks, rate limiting and an append-only audit log. Output is only ever inserted into the page as text, and passwords typed at no-echo prompts are never recorded.
+
+The threat model is in [docs/threat-model.md](docs/threat-model.md) and the decisions behind this design are in [docs/adr](docs/adr).
+
+## What works today
+
+- **Accounts and sign-in.** Form login backed by PostgreSQL, with bcrypt, CSRF protection, a Content Security Policy and httpOnly, SameSite session cookies. A signed-out visitor sees only the login page.
+- **Temporary default administrator.** With no accounts, an `admin` account is created with the initial password `admin` (or the contents of the file named by `SHELLOGUE_ADMIN_PASSWORD_FILE`). The first login must set an email address and a new password, so `admin` cannot be kept. Anyone who can reach the sign-in page first can claim the account, so do not expose a deployment until you have changed it. A banner asks for a second administrator, and `/admin/users` can create one. This is a development convenience only: the intended rule is that the first admin is created only through a local CLI or a single-use token ([ADR 0004](docs/adr/0004-temporary-default-admin.md)). Turn it off with `SHELLOGUE_DEFAULT_ADMIN=false`.
+- **Hosts and real shells.** Administrators register a host (name, address, optional management account), check the fingerprint of the key it presents and pin it, list the accounts users may connect as, and grant each Shellogue user the particular accounts they may use (`/admin/hosts`). A user sees `account@host` for each grant. A user with access sees the host and gets one persistent shell per conversation over SSH, streamed to the page over an authenticated WebSocket. The working directory, environment, aliases and functions persist between commands. Command boundaries use a random per-command nonce, a changed host key blocks the connection, and removing access ends live shells at once. Connections go through an egress policy that refuses loopback, link-local and cloud metadata addresses. Each user gets their own server-generated key per host. With a management account (which has sudo for one fixed helper script, `shellogue-authkeys`) Shellogue installs and removes those keys itself, using the administrator's own key pair and touching only lines tagged `shellogue:<user>`. The host page offers a per-host setup script to download and run once as root on the target: it creates the management account only if it doesn't exist, installs the helper and its one sudo rule, and authorises the downloading administrator's key. Without a management account, the administrator installs them by hand. This is temporary ([ADR 0005](docs/adr/0005-temporary-ssh-credentials.md)).
+- **Audit log.** Every sign-in (and failure and lock-out), password change, reset, user or host change, grant and revoke, key install, shell opened, and each command with its exact text and who ran it, is written to an append-only, hash-chained log (`/admin/audit`, administrators only). The database refuses edits and deletes, and the page shows whether the chain still verifies. A command is logged before it runs, and if the log cannot be written the command does not run. It never contains passwords, private keys or tokens. See [ADR 0006](docs/adr/0006-audit-log-throttling-and-email-links.md).
+- **Sign-in throttling.** Failed sign-ins are counted per account (by the account the name or email resolves to, and unknown names count the same) and per address. After five failures in 15 minutes the account refuses sign-in, even with the right password, until they age out.
+- **Forgot password.** `/forgot` emails a single-use link, valid for 15 minutes, that either signs you in or lets you choose a new password. The answer is the same whether or not the account exists, requests are rate limited, and the link's host is taken from the browser only if it is in `SHELLOGUE_ALLOWED_ORIGINS`. A sign-in link also clears a lock-out. It needs SMTP configured and an email address on the account.
+- **Files as documents.** With visualisation on, `cat`, `bat` or `head` on a markdown, JSON, CSV or TSV file shows a rendered document, tree or table; `/render md|json|csv|tsv` does it for any output.
+- **Manual pages.** `/man` and `/info` show the host's manual pages and Info nodes beside the conversation, with cross-references as links.
+- **Command history.** Up and Down in the command box walk the commands you sent in this tab.
+- **Demo sandboxes (off by default).** A user flagged as a *demo user* can click "Debian 13" or "Ubuntu 24.04" and get a throwaway machine as their only host, with no administrator involved, and can use nothing else. It is an ordinary SSH target using the normal key, host and shell code. The containers run as rootless Podman on a dedicated virtual machine with no network access, and Shellogue reaches that VM only through one restricted SSH command, so the web app holds no container runtime credential. Idle sandboxes are removed. With `SHELLOGUE_DEMO_SIGNUP=true` anyone can ask for a demo with just an email address: they open the emailed link, get a demo account that lasts 24 hours, and everything is thrown away afterwards. See [Running a demo](docs/running-a-demo.md), [the specification](docs/demo-sandboxes.md) and [ADR 0007](docs/adr/0007-demo-sandboxes.md).
+- **UI prototype.** The conversational interface described above, running on simulated hosts and a simulated shell: the `/` palette, persistent shell state, streaming output, visualisation for `df`, `free`, `lsblk -J` and `ps`, retrospective Raw/Table/Chart/Tree views, CSV export, `/watch`, pinned dashboards, a host configuration form and a simulated AI approval card. A "Demo · simulated data" badge is always shown.
+- **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
+- **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
+
+Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept), keeping a terminal across a page reload, `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
+
+**Known issue.** Changing `SHELLOGUE_SECRET` makes every stored per-user SSH key unreadable, and the failure looks like "The host refused the key for ... The public key may not be installed". It should say the secret changed, or the application should refuse to start with a clear message. Until it is fixed, keep the secret stable; after a change, each user's new public key has to be installed on their hosts again.
+
+## Running locally
+
+You need Java 25, Maven and Docker. There is no Node.js and no front-end build step; the UI is plain HTML, CSS and ES modules in `src/main/resources/static/`.
+
+```sh
+docker compose up -d db        # PostgreSQL on localhost:5432
+SESSION_COOKIE_SECURE=false mvn spring-boot:run
+```
+
+Open <http://localhost:8080>. Sign in as `admin` with the password `admin`, then set your email and a new password. Or run everything, including the app image, with `docker compose up --build`.
+
+```sh
+mvn test                                         # unit and integration tests
+cd harness && docker compose up -d --build       # SSH test target on 127.0.0.1:2222
+```
+
+To try a real shell against the harness, start the app with `SHELLOGUE_ALLOW_LOOPBACK=true SHELLOGUE_SECRET=dev`, add the host `127.0.0.1` port `2222` with management account `shellogue-admin` under **Manage hosts**, add the account `tester`, and grant yourself `tester`. Authorise your admin key (shown on the host page) for `shellogue-admin` with `docker exec -i harness-target-1 sh -c 'mkdir -p ~shellogue-admin/.ssh && cat >> ~shellogue-admin/.ssh/authorized_keys && chown -R shellogue-admin ~shellogue-admin/.ssh && chmod 700 ~shellogue-admin/.ssh && chmod 600 ~shellogue-admin/.ssh/authorized_keys'`, then press **Install keys now**.
+
+The integration tests start their own PostgreSQL and the SSH harness through Testcontainers and are skipped where Docker is unavailable.
+
+## Configuration
+
+| Setting | Environment variable | Default |
+| --- | --- | --- |
+| HTTP port | `PORT` | `8080` |
+| Database | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | `jdbc:postgresql://localhost:5432/app`, `app`, `app` |
+| Secure session cookie | `SESSION_COOKIE_SECURE` | `true` |
+| Key for encrypting stored SSH private keys (set a long random value) | `SHELLOGUE_SECRET` | unset (random per start, so keys are replaced on restart) |
+| Allow SSH to loopback addresses (development, tests) | `SHELLOGUE_ALLOW_LOOPBACK` | `false` |
+| Extra WebSocket origins allowed to open the shell socket (comma-separated patterns; needed behind the Ignition proxy) | `SHELLOGUE_ALLOWED_ORIGINS` | same-origin only (`.env` lists the Ignition zone hosts) |
+| Temporary default admin | `SHELLOGUE_DEFAULT_ADMIN` | `true` |
+| Reset a lost admin password for one start (then remove it) | `SHELLOGUE_RESET_ADMIN` | `false` |
+| Initial admin password | `SHELLOGUE_ADMIN_INITIAL_PASSWORD` | `admin` |
+| Initial admin password from a file (wins over the above) | `SHELLOGUE_ADMIN_PASSWORD_FILE` | unset |
+| Restrict browser commands to the safe list (optional, global; every command is audited either way) | `SHELLOGUE_RESTRICT_COMMANDS` | `false` |
+| Extra visualisation recipes (a directory of `*.json`, see [Visualisation recipes](docs/visualisation-recipes.md)) | `SHELLOGUE_VISUAL_RECIPES_DIR` | none |
+| Enable demo sandboxes (see [Running a demo](docs/running-a-demo.md)) | `SHELLOGUE_DEMO_ENABLED` | `false` |
+| Let anyone request a demo by email (needs SMTP and the demo sandboxes) | `SHELLOGUE_DEMO_SIGNUP` | `false` |
+| How long a self-service demo account lasts, and an optional cap on how many may exist at once (0 means no cap: the limit is the 20 machines, and people wait for one) | `SHELLOGUE_DEMO_ACCOUNT_HOURS`, `SHELLOGUE_DEMO_MAX_ACCOUNTS` | `24`, `0` |
+| Demo request limits: per address per hour, and emails sent per day overall | `SHELLOGUE_DEMO_MAX_REQUESTS_PER_IP`, `SHELLOGUE_DEMO_MAX_MAILS_PER_DAY` | `5`, `200` |
+| Sandbox VM address and control SSH port and user | `SHELLOGUE_DEMO_HOST`, `SHELLOGUE_DEMO_CONTROL_PORT`, `SHELLOGUE_DEMO_CONTROL_USER` | `127.0.0.1`, `2200`, `sandbox` |
+| The sandbox VM's SSH host key, pinned (print it with `demo-vm/vm.sh host-key`) | `SHELLOGUE_DEMO_CONTROL_HOST_KEY` | none (required when enabled) |
+| How long a sandbox may sit idle before it is removed | `SHELLOGUE_DEMO_IDLE_TTL` | `30m` |
+| Images offered, as `key:Label` pairs (the keys must exist in the VM's `/etc/shellogue-sandbox.conf`) | `SHELLOGUE_DEMO_IMAGES` | `debian13:Debian 13,ubuntu24:Ubuntu 24.04` |
+| Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |
+| Failed sign-ins per account / per address before sign-in locks, and the window | `SHELLOGUE_LOGIN_MAX_FAILURES`, `_MAX_FAILURES_PER_IP`, `_WINDOW_MINUTES` | `5`, `20`, `15` |
+| SMTP for emailed sign-in and reset links (blank host: off) | `SHELLOGUE_SMTP_HOST`, `_PORT`, `_STARTTLS`, `_FROM` | unset, `587`, `true`, the username |
+| SMTP credentials (Ignition secrets, never `.env`) | `SHELLOGUE_SMTP_USERNAME`, `SHELLOGUE_SMTP_PASSWORD` | unset |
+| Fallback host for links in emails; minutes a link stays valid | `SHELLOGUE_PUBLIC_URL`, `SHELLOGUE_LINK_MINUTES` | `http://localhost:8080`, `15` |
+| Write emailed links to the log instead of sending (local development only) | `SHELLOGUE_MAIL_LOG_LINKS` | `false` |
+| Version shown in the UI | `APP_VERSION` (the `VERSION` build arg) | build info, else `dev` |
+
+## Deployment
+
+The repository is deployed by Ignition. `compose.yaml` defines the web app and its private PostgreSQL, and the workflows in `.forgejo/workflows/` build and deploy releases (tags), `main` and labelled pull requests. `ci.yml` runs the tests and a secret scan inside Docker.
+
+## Architecture
+
+The concept's component layout. The input router sends commands to the SSH session manager, slash commands to the registry, and `?` to the optional AI orchestrator, whose tool calls go through authorisation and approval first.
+
+![Component diagram: browser UI, authenticated gateway, input router, slash command registry, monitoring scheduler, optional AI orchestrator, tool authorisation, SSH session manager, credential service, stores, parsing and visualisation engine, remote hosts](docs/images/diagram-architecture.png)
+
+## Repository layout
+
+```
+src/main/java/io/shellogue/        Spring Boot application, version endpoint
+src/main/java/io/shellogue/auth/   accounts, sign-in, first-login flow, user administration
+src/main/java/io/shellogue/ssh/    hosts, pinned keys, egress policy, SSH shells, WebSocket
+src/main/resources/static/         the UI (no build step)
+src/main/resources/templates/      sign-in, account and user pages
+src/main/resources/db/migration/   Flyway migrations
+harness/                           SSH test target
+docs/                              threat model and architecture decision records
+```
+
+## Stack
+
+Spring Boot 4.2 on Java 25, PostgreSQL with Flyway, Spring Security. Apache MINA SSHD is the SSH library, commonmark-java parses markdown files on the server, and xterm.js 6.0.0 provides the terminal view (vendored under `static/vendor/xterm/`, not installed through npm).

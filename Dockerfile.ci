@@ -1,0 +1,20 @@
+# CI checks, run entirely inside the build engine (the runner talks to a remote
+# Docker daemon, so bind-mounting the workspace is not an option).
+#   docker build -f Dockerfile.ci --target test .
+#   docker build -f Dockerfile.ci --target secret-scan .
+FROM maven:3-eclipse-temurin-25 AS test
+WORKDIR /src
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
+COPY src src
+# Tests that run a script, or read a file, from outside src/: the sandbox wrapper tests, the recipe example in the docs,
+# and the SSH test harness image (its tests skip when there is no Docker, which is the case here).
+COPY demo-vm demo-vm
+COPY docs/examples docs/examples
+COPY harness harness
+RUN mvn -B verify
+
+FROM zricethezav/gitleaks:latest AS secret-scan
+WORKDIR /src
+COPY . .
+RUN gitleaks dir --no-banner --redact /src

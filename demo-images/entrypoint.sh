@@ -1,0 +1,27 @@
+#!/bin/sh
+# Installs the visitor's public key, makes the (tmpfs) home usable, and runs sshd in the foreground.
+set -eu
+
+key="${DEMO_PUBKEY:-}"
+case "$key" in
+    "ssh-ed25519 "*) ;;
+    *) echo "DEMO_PUBKEY must be an ssh-ed25519 public key" >&2; exit 1 ;;
+esac
+# A single line of base64 and an optional comment, nothing else.
+if ! printf '%s\n' "$key" | grep -Eq '^ssh-ed25519 [A-Za-z0-9+/=]+( [A-Za-z0-9@._:-]+)?$'; then
+    echo "DEMO_PUBKEY is not a plain ed25519 key line" >&2
+    exit 1
+fi
+
+ssh-keygen -A >/dev/null
+mkdir -p /run/sshd
+
+# /home/demo is a tmpfs, so it starts empty on every run: put the usual files back.
+cp -a /etc/skel/. /home/demo/ 2>/dev/null || true
+# Modes are set while root still owns the files: without CAP_FOWNER, root cannot chmod a file owned by someone else.
+install -d -m 700 /home/demo/.ssh
+printf '%s\n' "$key" > /home/demo/.ssh/authorized_keys
+chmod 600 /home/demo/.ssh/authorized_keys
+chown -R demo:demo /home/demo
+
+exec /usr/sbin/sshd -D -e

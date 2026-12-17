@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Shellogue · sign in</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main>
+    <h1>Sign in</h1>
+    <div th:if="${username != null}">
+      <p>Sign in as <strong th:text="${username}">user</strong>?</p>
+      <form method="post" th:action="@{/login/link}">
+        <input type="hidden" name="token" th:value="${token}">
+        <button type="submit">Sign in</button>
+      </form>
+    </div>
+    <div th:if="${username == null}">
+      <div class="alert error">This link is not valid. It may have been used already or it has expired.</div>
+      <p><a th:href="@{/forgot}">Email me a new link</a></p>
+    </div>
+  </main>
+</body>
+</html>

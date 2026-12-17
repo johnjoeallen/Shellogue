@@ -1,0 +1,6 @@
+# The build context for Dockerfile.ci. It is not .dockerignore (which keeps the deployed image small and leaves out the
+# demo VM files), because the tests and the secret scan need those files.
+.git
+target
+docs/plan.md
+demo-images

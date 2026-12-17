@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shellogue · forgot password</title>
+  <link rel="icon" th:href="@{/favicon.ico}" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+  <link rel="apple-touch-icon" th:href="@{/apple-touch-icon.png}">
+  <link rel="manifest" th:href="@{/site.webmanifest}">
+  <meta name="theme-color" content="#0f1722">
+  <link rel="stylesheet" th:href="@{/css/pages.css}">
+</head>
+<body>
+  <main>
+    <h1>Forgot your password?</h1>
+    <p class="muted">We email a link to the address on your account.</p>
+    <div class="alert ok" th:if="${param.sent != null}">If that account exists and has an email address, a link is on its way. It works once and expires in <span th:text="${minutes}">15</span> minutes.</div>
+    <div class="alert warn" th:unless="${mailEnabled}">Email is not set up on this server, so no link can be sent. Ask an administrator.</div>
+    <form method="post" th:action="@{/forgot}" th:if="${mailEnabled}">
+      <label for="identifier">Username or email</label>
+      <input id="identifier" name="identifier" type="text" autocomplete="username" autofocus required maxlength="254">
+      <button type="submit" name="kind" value="login">Email me a sign-in link</button>
+      <button type="submit" name="kind" value="reset" style="background:var(--panel-2)">Email me a password reset link</button>
+    </form>
+    <p><a th:href="@{/login}">Back to sign in</a></p>
+  </main>
+</body>
+</html>
