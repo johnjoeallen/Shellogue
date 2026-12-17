@@ -130,10 +130,14 @@ public class SshConnector {
         }
         PublicKey pinned = parse(host.hostKey());
         AtomicBoolean keyRejected = new AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<String> shown = new java.util.concurrent.atomic.AtomicReference<>("");
         CountDownLatch decided = new CountDownLatch(1);
         ServerKeyVerifier verifier = (s, remote, presented) -> {
             boolean same = KeyUtils.compareKeys(pinned, presented);
-            if (!same) keyRejected.set(true);
+            if (!same) {
+                keyRejected.set(true);
+                shown.set(KeyUtils.getFingerPrint(presented));
+            }
             decided.countDown();
             return same;
         };
@@ -160,7 +164,8 @@ public class SshConnector {
             c.stop();
             String m = String.valueOf(rootMessage(e)).toLowerCase();
             if (keyRejected.get()) {
-                throw new SshFailure(SshFailure.Kind.HOST_KEY_CHANGED, "The host key presented by " + host.name() + " does not match the pinned key. An administrator must review it.", e);
+                throw new SshFailure(SshFailure.Kind.HOST_KEY_CHANGED, "The host key presented by " + host.name() + " does not match the pinned key. An administrator must review it."
+                        + " (presented " + shown.get() + ", pinned " + KeyUtils.getFingerPrint(pinned) + ")", e);
             }
             if (m.contains("no more authentication methods") || m.contains("authentication") || m.contains("auth fail")) {
                 throw new SshFailure(SshFailure.Kind.AUTH_FAILED, "The host refused the key for " + account + " on " + host.name() + ". The public key may not be installed for that account.", e);
