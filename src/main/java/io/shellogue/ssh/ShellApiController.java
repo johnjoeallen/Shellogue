@@ -4,6 +4,7 @@ import java.security.Principal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.ResponseEntity;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,8 +52,24 @@ public class ShellApiController {
         return conversations.findAllByUserIdOrderByCreatedAtAsc(u.id()).stream()
                 .filter(c -> hosts.canUse(u.id(), c.hostId(), c.account()))
                 .map(c -> Map.<String, Object>of("id", c.id().toString(), "title", c.title(), "account", c.account(),
-                        "host", hosts.find(c.hostId()).map(Host::name).orElse(""), "attached", sessions.exists(c.id())))
+                        "host", hosts.find(c.hostId()).map(Host::name).orElse(""), "attached", sessions.exists(c.id()),
+                        // Terminals still running for this conversation, so a reloaded page can attach to them again.
+                        "terminals", sessions.existing(c.id()).map(ShellSession::terminalInfos).orElse(List.of()).stream()
+                                .map(x -> Map.<String, Object>of("id", x.id(), "n", x.number())).toList()))
                 .toList();
+    }
+
+    /** Ends one terminal, and what runs in it. Needs no socket and no connection to the host. */
+    @org.springframework.web.bind.annotation.DeleteMapping("/api/conversations/{conversation}/terminals/{terminal}")
+    ResponseEntity<Void> closeTerminal(Principal p, @org.springframework.web.bind.annotation.PathVariable String conversation,
+                                       @org.springframework.web.bind.annotation.PathVariable String terminal) {
+        UUID conv;
+        try {
+            conv = UUID.fromString(conversation);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.notFound().build();
+        }
+        return sessions.closeTerminal(p.getName(), conv, terminal) ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
     }
 
     public record NewConversation(String host, String account, String title) { }

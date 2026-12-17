@@ -30,7 +30,7 @@ const state = {
 };
 
 function conversation(title, hostName) {
-  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [], live: false, serverId: null, status: 'new' };
+  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, terminals: [], dismissed: [], tab: 'chat', watches: [], live: false, serverId: null, status: 'new' };
   state.conversations.push(c);
   return c;
 }
@@ -135,7 +135,7 @@ const handlers = {
   },
   man: (c, args) => manual(c, parseMan(args), 'Usage: /man [section] <topic>, for example /man ls or /man 5 passwd'),
   info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
-  terminal: (c) => (c.live ? (c.terminal ? closeTerminal(c) : openTerminal(c)) : (c.terminal = !c.terminal, render())),
+  terminal: (c) => (c.live ? openTerminal(c) : (c.terminal = !c.terminal, render())),
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
@@ -513,52 +513,137 @@ function renderConversation() {
   const c = active();
   const view = document.getElementById('view');
   mounted.clear();
-  if (c.terminal) return renderTerminal(c, view);
+  if (!c.live && c.terminal) return renderTerminal(c, view); // the simulated demo's terminal
   clear(view).append(h('div', { id: 'blocks', class: 'blocks' }));
   if (!c.blocks.length) note(c, c.title, 'Type a command to run it in the shell. Type / for application commands and ? for the optional AI assistant.');
   else c.blocks.forEach(mountBlock);
 }
 
-/** The real terminal: xterm.js in a frame (see terminal.html), a pseudo-terminal on the host behind it. */
-let terminalFrame = null;
+// ---------- terminals: tabs beside the chat ----------
+// A live conversation is a set of tabs: its chat, and any number of real terminals (xterm.js in a frame, a pseudo-terminal
+// on the host behind it). Switching tabs hides things, never ends them; a tab's x closes that one and nothing else. A
+// terminal keeps running when the page goes away, and a reloaded page lists it again and reattaches.
+const isTerminalId = (s) => typeof s === 'string' && /^[0-9a-f-]{36}$/.test(s);
+let terminalKeys = 0;
+
+/** state: idle (running on the server, not shown here yet), connecting, open, closed (it ended), lost (our connection dropped; it may still run), moved (another window took it) */
+function newTerminal({ id = null, n = null, state = 'connecting', command = '' } = {}) {
+  return { key: `t${++terminalKeys}`, id, n, state, command, frame: null };
+}
+
+const terminalOf = (c) => (c && c.live ? c.terminals.find((x) => x.key === c.tab) || null : null);
+const allTerminals = () => state.conversations.flatMap((c) => [...c.terminals, ...c.dismissed].map((x) => ({ c, t: x })));
 
 function openTerminal(c, command = '') {
-  c.terminal = true;
-  c.terminalCommand = command;
+  if (!c.live) { c.terminal = true; render(); return; }
+  const t = newTerminal({ command });
+  c.terminals.push(t);
+  c.tab = t.key;
   render();
 }
 
-function closeTerminal(c) {
-  c.terminal = false;
-  terminalFrame = null;
+function selectTab(c, key) {
+  c.tab = key;
+  const t = terminalOf(c);
+  // Coming back to a terminal whose connection dropped, or that another window took: attach again.
+  if (t && (t.state === 'lost' || t.state === 'moved')) { t.frame?.remove(); t.frame = null; t.state = 'idle'; }
   render();
-  document.getElementById('input')?.focus();
+  if (!t) document.getElementById('input')?.focus();
 }
 
-function renderLiveTerminal(c, view) {
-  const frame = h('iframe', { class: 'terminal-frame', src: '/terminal.html', title: `Terminal on ${c.host}` });
-  const close = h('button', { class: 'chip', text: 'Close terminal', onclick: () => closeTerminal(c) });
-  terminalFrame = { frame, conv: c, close };
-  clear(view).append(h('div', { class: 'terminal-wrap' },
-    h('div', { class: 'terminal-bar' },
-      h('span', { class: 'muted', text: `Terminal on ${c.host} · starts in ${c.shell.cwd || 'the home directory'} · a separate shell: this conversation's variables and aliases are not in it. Closing it stops what is running in it.` }),
-      close),
-    frame));
+/** Ends one terminal (and the program in it) and removes its tab. The others, and the chat, are untouched. */
+function closeTerminalTab(c, t) {
+  const wasShown = c.tab === t.key;
+  if (t.id) {
+    fetch(`/api/conversations/${encodeURIComponent(c.serverId)}/terminals/${encodeURIComponent(t.id)}`, { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
+    t.frame?.remove();
+  } else if (t.frame && t.state === 'connecting') {
+    // Not yet told its id, so it cannot be closed by name. Keep the frame to hear it, and close it then.
+    t.dismissed = true;
+    c.dismissed.push(t);
+    t.frame.hidden = true;
+    t.frame.contentWindow?.postMessage({ t: 'terminal-close' }, location.origin);
+  } else {
+    t.frame?.remove();
+  }
+  c.terminals = c.terminals.filter((x) => x !== t);
+  if (wasShown) c.tab = 'chat';
+  render();
+  if (wasShown) document.getElementById('input')?.focus();
+}
+
+function ensureFrame(c, t) {
+  if (t.frame) return;
+  t.frame = h('iframe', { class: 'terminal-frame', src: '/terminal.html', title: `Terminal ${t.n ?? ''} on ${c.host}`.replace('  ', ' ') });
+  t.frame.hidden = true;
+  t.state = 'connecting';
+  document.getElementById('terminal-layer').append(t.frame);
+}
+
+const tabLabel = (t) => (t.n === null ? 'New terminal' : `Terminal ${t.n}`);
+const tabNote = (t) => ({ closed: 'ended', lost: 'disconnected', moved: 'moved' }[t.state] || '');
+
+function renderTabs(c) {
+  const bar = clear(document.getElementById('tabs'));
+  const chatOn = !terminalOf(c);
+  bar.append(h('div', { class: 'tablist', role: 'tablist' },
+    h('button', { class: 'tab' + (chatOn ? ' on' : ''), role: 'tab', 'aria-selected': String(chatOn), text: 'Chat', onclick: () => selectTab(c, 'chat') }),
+    ...c.terminals.map((t) => {
+      const on = c.tab === t.key;
+      const note = tabNote(t);
+      return h('span', { class: 'tab-wrap' + (on ? ' on' : '') },
+        h('button', { class: 'tab in-wrap', role: 'tab', 'aria-selected': String(on), onclick: () => selectTab(c, t.key) },
+          tabLabel(t), note ? h('span', { class: 'tab-note', text: ` · ${note}` }) : ''),
+        h('button', { class: 'tab-x', title: `Close ${tabLabel(t)}`, 'aria-label': `Close ${tabLabel(t)}`, onclick: () => closeTerminalTab(c, t) }, '×'));
+    }),
+    h('button', { class: 'tab add', title: 'Open another terminal on this host', onclick: () => openTerminal(c) }, '+ Terminal')));
+}
+
+let shownTerminal = null;
+
+/** Shows the chat or the picked terminal, and the tab bar. Frames are only ever shown and hidden, never moved. */
+function applyTabs() {
+  const c = state.view === 'conversation' ? active() : null;
+  const live = !!c && c.live;
+  const t = live ? terminalOf(c) : null;
+  document.getElementById('tabs').hidden = !live;
+  document.getElementById('view').hidden = !!t;
+  document.getElementById('terminal-layer').hidden = !t;
+  if (t) ensureFrame(c, t);
+  for (const { t: x } of allTerminals()) if (x.frame && !x.dismissed) x.frame.hidden = x !== t;
+  if (live) renderTabs(c);
+  if (t !== shownTerminal) { shownTerminal = t; if (t) setTimeout(() => t.frame?.contentWindow?.focus(), 0); }
 }
 
 window.addEventListener('message', (e) => {
-  const tf = terminalFrame;
-  if (e.origin !== location.origin || !tf || e.source !== tf.frame.contentWindow) return; // only our own terminal frame
+  if (e.origin !== location.origin) return;
+  const hit = allTerminals().find((x) => x.t.frame && x.t.frame.contentWindow === e.source); // only our own terminal frames
+  if (!hit) return;
+  const { c, t } = hit;
   const m = e.data;
   if (!m || typeof m.t !== 'string') return;
   if (m.t === 'terminal-ready') {
-    e.source.postMessage({ t: 'terminal-open', conv: tf.conv.serverId, command: tf.conv.terminalCommand || '' }, location.origin);
-    tf.conv.terminalCommand = '';
-  } else if (m.t === 'terminal-closed') tf.close.textContent = 'Back to conversation';
+    e.source.postMessage({ t: 'terminal-open', conv: c.serverId, command: t.command || '', id: t.id || '' }, location.origin);
+    t.command = '';
+  } else if (m.t === 'terminal-opened') {
+    if (isTerminalId(m.id)) t.id = m.id;
+    if (Number.isInteger(m.n)) t.n = m.n;
+    if (t.dismissed) { // closed while it was still opening: now it can be closed by name
+      fetch(`/api/conversations/${encodeURIComponent(c.serverId)}/terminals/${encodeURIComponent(t.id)}`, { method: 'DELETE', headers: csrfHeaders() }).catch(() => {});
+      t.frame.remove();
+      c.dismissed = c.dismissed.filter((x) => x !== t);
+      return;
+    }
+    t.state = 'open';
+    if (state.view === 'conversation' && active() === c) renderTabs(c);
+  } else if (m.t === 'terminal-closed') {
+    if (t.dismissed) { t.frame.remove(); c.dismissed = c.dismissed.filter((x) => x !== t); return; }
+    t.state = m.why === 'lost' || m.why === 'moved' ? m.why : 'closed';
+    if (state.view === 'conversation' && active() === c) renderTabs(c);
+  }
 });
 
 function renderTerminal(c, view) {
-  if (c.live) return renderLiveTerminal(c, view);
   const screen = h('pre', { class: 'terminal-screen' });
   const prompt = () => `${USER}@${c.host}:${c.shell.cwd}$ `;
   const text = c.blocks.filter((b) => b.type === 'out').map((b) => `${prompt()}${b.cmd}\n${b.raw}`).join('\n');
@@ -609,8 +694,6 @@ function renderDemoMachines() {
 }
 
 function render() {
-  // A terminal belongs to the screen it is on: leaving it (another conversation, the dashboard) ends it.
-  for (const c of state.conversations) if (c.live && c.terminal && !(state.view === 'conversation' && c === active())) c.terminal = false;
   // The manual panel shows a page from one conversation's host: another conversation or screen closes it.
   if (helpConv !== null && !(state.view === 'conversation' && active() && active().serverId === helpConv)) { closeHelp(); helpConv = null; }
   renderNav();
@@ -619,6 +702,7 @@ function render() {
   else if (state.view === 'keys') renderKeys();
   else if (state.view === 'demo') renderDemoMachines();
   else renderConversation();
+  applyTabs();
   renderComposer();
 }
 
@@ -696,7 +780,7 @@ function renderComposer() {
   const root = clear(document.getElementById('composer'));
   if (state.view !== 'conversation') return;
   const c = active();
-  if (c.live && c.terminal) return; // keys go to the terminal
+  if (c.live && terminalOf(c)) return; // keys go to the terminal
   const palette = h('div', { id: 'palette', class: 'palette', role: 'listbox', hidden: true });
   const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
   const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
@@ -1042,6 +1126,8 @@ function addLive(j) {
   c.account = j.account;
   c.serverId = j.id;
   c.shell.cwd = '';
+  // Terminals still running on the server (this page may be a reload): listed as tabs, shown (and attached) when picked.
+  c.terminals = (j.terminals || []).filter((x) => isTerminalId(x.id) && Number.isInteger(x.n)).map((x) => newTerminal({ id: x.id, n: x.n, state: 'idle' }));
   return c;
 }
 

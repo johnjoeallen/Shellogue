@@ -26,11 +26,13 @@ public class ShellSessions {
     private final AppUserRepository users;
     private final SshConnector connector;
     private final org.springframework.beans.factory.ObjectProvider<SandboxEnsurer> sandboxes;
+    private final TerminalLimits limits;
 
     ShellSessions(ConversationRepository conversations, HostRepository hosts, HostAccessRepository access,
                   AppUserRepository users, SshConnector connector,
-                  org.springframework.beans.factory.ObjectProvider<SandboxEnsurer> sandboxes) {
+                  org.springframework.beans.factory.ObjectProvider<SandboxEnsurer> sandboxes, TerminalLimits limits) {
         this.sandboxes = sandboxes;
+        this.limits = limits;
         this.conversations = conversations;
         this.hosts = hosts;
         this.access = access;
@@ -73,9 +75,31 @@ public class ShellSessions {
         return java.util.Optional.ofNullable(latest);
     }
 
-    /** How many terminals this user has open now. */
+    /** How many terminals this user has open now, across all their conversations. */
     public long terminalsOpen(UUID userId) {
-        return byConversation.values().stream().filter(s -> s.userId().equals(userId) && s.terminalOpen()).count();
+        return byConversation.values().stream().filter(s -> s.userId().equals(userId)).mapToLong(ShellSession::terminalCount).sum();
+    }
+
+    /** The live session for a conversation if there is one; never creates one, and never touches a host. */
+    public java.util.Optional<ShellSession> existing(UUID conversationId) {
+        return java.util.Optional.ofNullable(byConversation.get(conversationId));
+    }
+
+    /** Whether this user is a self-service demo account, which gets smaller limits. */
+    public boolean isDemoUser(UUID userId) { return users.findById(userId).map(AppUser::demo).orElse(false); }
+
+    public TerminalLimits limits() { return limits; }
+
+    /**
+     * Closes one terminal of the user's own conversation. It checks only that the conversation is theirs: ending a
+     * terminal needs no access to the host, and it never opens a connection (or a demo sandbox) to do it.
+     */
+    public boolean closeTerminal(String username, UUID conversationId, String terminalId) {
+        AppUser u = users.findByUsernameIgnoreCase(username).filter(AppUser::enabled).orElse(null);
+        if (u == null) return false;
+        if (conversations.findById(conversationId).filter(x -> x.userId().equals(u.id())).isEmpty()) return false;
+        ShellSession s = byConversation.get(conversationId);
+        return s != null && s.closeTerminal(terminalId);
     }
 
     public boolean exists(UUID conversationId) {
@@ -120,5 +144,8 @@ public class ShellSessions {
             if (!s.busy() && s.lastUsed().isBefore(cutoff)) { s.close(); return true; }
             return false;
         });
+        // A terminal nobody has looked at for a while goes too, so a closed browser tab does not leave programs running.
+        Instant unattended = Instant.now().minus(limits.detachedFor());
+        byConversation.values().forEach(s -> s.closeTerminalsDetachedBefore(unattended));
     }
 }

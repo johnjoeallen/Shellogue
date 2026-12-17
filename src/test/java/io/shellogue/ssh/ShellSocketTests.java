@@ -73,6 +73,8 @@ class ShellSocketTests {
         r.add("shellogue.commands.restrict", () -> "false");
         r.add("shellogue.bootstrap.default-admin", () -> "false");
         r.add("server.servlet.session.cookie.secure", () -> "false");
+        r.add("shellogue.terminals.max-per-conversation", () -> "3"); // small, so the cap tests need few connections
+        r.add("shellogue.terminals.max-per-user", () -> "5");
     }
 
     @LocalServerPort int port;
@@ -82,6 +84,7 @@ class ShellSocketTests {
     @Autowired AccountService accounts;
     @Autowired io.shellogue.auth.AuditService audit;
     @Autowired TerminalPrograms terminalPrograms;
+    @Autowired ShellSessions sessions;
     // Off by default (a mock answers false); one test switches restricted mode on.
     @MockitoBean CommandPolicy policy;
 
@@ -314,22 +317,173 @@ class ShellSocketTests {
         term.sendClose(WebSocket.NORMAL_CLOSURE, "done");
     }
 
-    @Test
-    void closingTheBrowserConnectionEndsTheTerminalAndTheProgramInIt() throws Exception {
-        Fixture f = fixture("finn", "term-host-3");
+    private record Term(WebSocket ws, BlockingQueue<JsonNode> in, String id, int n, StringBuilder screen) { }
+
+    /** Opens a new terminal on its own socket. */
+    private Term openTerm(Fixture f, UUID conv) throws Exception {
         BlockingQueue<JsonNode> in = new LinkedBlockingQueue<>();
-        WebSocket term = open("/ws/terminal", f.cookie(), "http://localhost:" + port, in);
-        send(term, java.util.Map.of("t", "open", "conv", f.conv().id().toString(), "cols", 80, "rows", 24));
-        next(in, "opened");
-        send(term, java.util.Map.of("t", "in", "data", "exec sleep 4242\n"));
-        Thread.sleep(1500);
-        assertThat(target.execInContainer("sh", "-c", "pgrep -f '[s]leep 4242' | wc -l").getStdout().trim()).isEqualTo("1");
-        term.sendClose(WebSocket.NORMAL_CLOSURE, "reload");
+        WebSocket ws = open("/ws/terminal", f.cookie(), "http://localhost:" + port, in);
+        send(ws, java.util.Map.of("t", "open", "conv", conv.toString(), "cols", 80, "rows", 24));
+        JsonNode opened = next(in, "opened");
+        return new Term(ws, in, opened.path("id").asString(), opened.path("n").asInt(), new StringBuilder());
+    }
+
+    /** Shows a terminal that is already running, on a new socket. */
+    private Term attachTerm(Fixture f, UUID conv, String id) throws Exception {
+        BlockingQueue<JsonNode> in = new LinkedBlockingQueue<>();
+        WebSocket ws = open("/ws/terminal", f.cookie(), "http://localhost:" + port, in);
+        send(ws, java.util.Map.of("t", "attach", "conv", conv.toString(), "id", id, "cols", 80, "rows", 24));
+        return new Term(ws, in, id, 0, new StringBuilder());
+    }
+
+    private int running(String pattern) throws Exception {
+        return Integer.parseInt(target.execInContainer("sh", "-c", "pgrep -f '" + pattern + "' | wc -l").getStdout().trim());
+    }
+
+    private void waitUntilRunning(String pattern, int count) throws Exception {
         for (int i = 0; i < 40; i++) {
-            if (target.execInContainer("sh", "-c", "pgrep -f '[s]leep 4242' | wc -l").getStdout().trim().equals("0")) return;
+            if (running(pattern) == count) return;
             Thread.sleep(500);
         }
-        throw new AssertionError("the program was still running after the terminal's connection closed");
+        throw new AssertionError("expected " + count + " of '" + pattern + "' but " + running(pattern) + " were running");
+    }
+
+    /** An API call as the user signed in last, with the CSRF token a page would send. */
+    private HttpResponse<String> api(String method, String path) throws Exception {
+        JsonNode csrf = json.readTree(http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/me"))
+                .header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString()).body()).path("csrf");
+        var b = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).header("Accept", "application/json")
+                .header(csrf.path("header").asString(), csrf.path("token").asString());
+        if (method.equals("DELETE")) b.DELETE(); else b.GET();
+        return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode terminalsListed(UUID conv) throws Exception {
+        for (JsonNode c : json.readTree(api("GET", "/api/conversations").body())) {
+            if (c.path("id").asString().equals(conv.toString())) return c.path("terminals");
+        }
+        throw new AssertionError("conversation not listed");
+    }
+
+    @Test
+    void closingTheBrowserConnectionLeavesTheTerminalRunningAndAnExplicitCloseEndsIt() throws Exception {
+        Fixture f = fixture("finn", "term-host-3");
+        Term a = openTerm(f, f.conv().id());
+        send(a.ws(), java.util.Map.of("t", "in", "data", "exec sleep 4242\n"));
+        waitUntilRunning("[s]leep 4242", 1);
+        a.ws().sendClose(WebSocket.NORMAL_CLOSURE, "reload"); // a reload: the page goes, the program must not
+        Thread.sleep(2500);
+        assertThat(running("[s]leep 4242")).as("still running after its page went away").isEqualTo(1);
+        assertThat(terminalsListed(f.conv().id())).as("and listed, so a new page can find it").hasSize(1);
+
+        // Closing it on purpose does end the program.
+        Term again = attachTerm(f, f.conv().id(), a.id());
+        next(again.in(), "opened");
+        send(again.ws(), java.util.Map.of("t", "close"));
+        assertThat(next(again.in(), "closed").path("reason").asString()).isNotBlank();
+        waitUntilRunning("[s]leep 4242", 0);
+        assertThat(terminalsListed(f.conv().id())).isEmpty();
+        again.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
+    @Test
+    void aConversationCanHaveSeveralTerminalsAndEachClosesOnItsOwn() throws Exception {
+        Fixture f = fixture("ivy", "multi-ivy");
+        Term one = openTerm(f, f.conv().id());
+        Term two = openTerm(f, f.conv().id());
+        assertThat(java.util.List.of(one.n(), two.n())).as("numbered in the order opened").containsExactly(1, 2);
+        assertThat(one.id()).isNotEqualTo(two.id());
+        send(one.ws(), java.util.Map.of("t", "in", "data", "echo first-$((6*7))\n"));
+        send(two.ws(), java.util.Map.of("t", "in", "data", "echo second-$((6*7))\n"));
+        String s1 = until(one.in(), one.screen(), "first-42");
+        String s2 = until(two.in(), two.screen(), "second-42");
+        assertThat(s1).as("each shows only its own output").doesNotContain("second-42");
+        assertThat(s2).doesNotContain("first-42");
+        assertThat(terminalsListed(f.conv().id()).findValuesAsString("id")).containsExactlyInAnyOrder(one.id(), two.id());
+
+        // Closing one over the API (no socket needed) leaves the other working.
+        assertThat(api("DELETE", "/api/conversations/" + f.conv().id() + "/terminals/" + one.id()).statusCode()).isEqualTo(204);
+        assertThat(next(one.in(), "closed").path("reason").asString()).isNotBlank();
+        assertThat(terminalsListed(f.conv().id()).findValuesAsString("id")).containsExactly(two.id());
+        send(two.ws(), java.util.Map.of("t", "in", "data", "echo still-$((6*7))\n"));
+        until(two.in(), two.screen(), "still-42");
+        assertThat(api("DELETE", "/api/conversations/" + f.conv().id() + "/terminals/" + one.id()).statusCode()).as("already gone").isEqualTo(404);
+        assertThat(api("DELETE", "/api/conversations/not-a-uuid/terminals/" + two.id()).statusCode()).isEqualTo(404);
+        one.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+        two.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
+    @Test
+    void aNewPageSeesRecentOutputAgainAndReplacesTheOldPage() throws Exception {
+        Fixture f = fixture("june", "multi-june");
+        Term first = openTerm(f, f.conv().id());
+        send(first.ws(), java.util.Map.of("t", "in", "data", "echo remembered-$((6*7))\n"));
+        until(first.in(), first.screen(), "remembered-42");
+
+        Term second = attachTerm(f, f.conv().id(), first.id());
+        String replay = until(second.in(), second.screen(), "remembered-42");
+        assertThat(replay).as("the recent output comes back").contains("remembered-42");
+        assertThat(next(first.in(), "detached").path("reason").asString()).as("the old page is told").contains("another window");
+
+        // Only the new page is connected: input from it works, and the old page gets nothing more.
+        send(second.ws(), java.util.Map.of("t", "in", "data", "echo after-$((6*7))\n"));
+        until(second.in(), second.screen(), "after-42");
+        assertThat(first.in().stream().filter(m -> m.path("t").asString().equals("out")).count()).isZero();
+        first.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+        second.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
+    @Test
+    void aTerminalCannotBeAttachedByAnotherUserOrAfterItEnded() throws Exception {
+        Fixture owner = fixture("kit", "multi-kit");
+        Term t = openTerm(owner, owner.conv().id());
+        Fixture other = fixture("lou", "multi-lou");
+
+        // Another user, naming the owner's conversation and the real terminal id: refused, and they see nothing of it.
+        Term stolen = attachTerm(other, owner.conv().id(), t.id());
+        assertThat(next(stolen.in(), "error").path("kind").asString()).isEqualTo("NO_ACCESS");
+        // The same terminal id on their own conversation is no terminal at all.
+        Term wrongConv = attachTerm(other, other.conv().id(), t.id());
+        assertThat(next(wrongConv.in(), "error").path("message").asString()).contains("has ended");
+        // Nor can they close it over the API.
+        assertThat(api("DELETE", "/api/conversations/" + owner.conv().id() + "/terminals/" + t.id()).statusCode()).isEqualTo(404);
+        assertThat(owner.cookie()).isNotBlank();
+
+        Term gone = attachTerm(other, other.conv().id(), UUID.randomUUID().toString());
+        assertThat(next(gone.in(), "error").path("message").asString()).contains("has ended");
+        for (Term x : java.util.List.of(t, stolen, wrongConv, gone)) x.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
+    @Test
+    void anUnattendedTerminalIsClosedButOneBeingWatchedIsNot() throws Exception {
+        Fixture f = fixture("mo", "multi-mo");
+        Term watched = openTerm(f, f.conv().id());
+        Term abandoned = openTerm(f, f.conv().id());
+        send(abandoned.ws(), java.util.Map.of("t", "in", "data", "exec sleep 5151\n"));
+        waitUntilRunning("[s]leep 5151", 1);
+        abandoned.ws().sendClose(WebSocket.NORMAL_CLOSURE, "tab closed");
+        Thread.sleep(1500);
+
+        ShellSession session = sessions.existing(f.conv().id()).orElseThrow();
+        assertThat(session.closeTerminalsDetachedBefore(java.time.Instant.now().plusSeconds(60))).as("only the unattended one").isEqualTo(1);
+        waitUntilRunning("[s]leep 5151", 0);
+        assertThat(session.terminalInfos()).extracting(ShellSession.TerminalInfo::id).containsExactly(watched.id());
+        watched.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
+    @Test
+    void revokingAccessEndsEveryTerminalOfTheConversationAtOnce() throws Exception {
+        Fixture f = fixture("nia", "multi-nia");
+        Term a = openTerm(f, f.conv().id());
+        Term b = openTerm(f, f.conv().id());
+        send(a.ws(), java.util.Map.of("t", "in", "data", "exec sleep 6161\n"));
+        waitUntilRunning("[s]leep 6161", 1);
+        hosts.revoke(f.host().id(), f.userId(), "tester");
+        assertThat(next(a.in(), "closed").path("reason").asString()).isNotBlank();
+        assertThat(next(b.in(), "closed").path("reason").asString()).isNotBlank();
+        waitUntilRunning("[s]leep 6161", 0);
+        a.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
+        b.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done");
     }
 
     @Test
@@ -349,26 +503,32 @@ class ShellSocketTests {
     }
 
     @Test
-    void aUserCannotHoldMoreThanAFewTerminals() throws Exception {
+    void theNumberOfTerminalsIsCappedPerConversationAndPerUser() throws Exception {
+        // The test settings are 3 per conversation and 5 per user (the defaults are 4 and 8).
         Fixture f = fixture("hana", "term-host-5");
-        var extra = new java.util.ArrayList<WebSocket>();
+        Conversation second = conversations.save(new Conversation(f.userId(), f.host().id(), "tester", "second"));
+        var open = new java.util.ArrayList<Term>();
         try {
-            for (int i = 0; i < TerminalSocketHandler.MAX_TERMINALS_PER_USER; i++) {
-                Conversation c = i == 0 ? f.conv() : conversations.save(new Conversation(f.userId(), f.host().id(), "tester", "t" + i));
-                BlockingQueue<JsonNode> in = new LinkedBlockingQueue<>();
-                WebSocket w = open("/ws/terminal", f.cookie(), "http://localhost:" + port, in);
-                extra.add(w);
-                send(w, java.util.Map.of("t", "open", "conv", c.id().toString(), "cols", 80, "rows", 24));
-                next(in, "opened");
-            }
-            Conversation one = conversations.save(new Conversation(f.userId(), f.host().id(), "tester", "one too many"));
+            for (int i = 0; i < 3; i++) open.add(openTerm(f, f.conv().id()));
             BlockingQueue<JsonNode> in = new LinkedBlockingQueue<>();
             WebSocket w = open("/ws/terminal", f.cookie(), "http://localhost:" + port, in);
-            extra.add(w);
-            send(w, java.util.Map.of("t", "open", "conv", one.id().toString(), "cols", 80, "rows", 24));
-            assertThat(next(in, "error").path("message").asString()).contains("Too many terminals");
+            send(w, java.util.Map.of("t", "open", "conv", f.conv().id().toString(), "cols", 80, "rows", 24));
+            assertThat(next(in, "error").path("message").asString()).contains("already has 3 terminals");
+            w.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+
+            open.add(openTerm(f, second.id()));
+            open.add(openTerm(f, second.id())); // 5 in all: the user's limit
+            BlockingQueue<JsonNode> in2 = new LinkedBlockingQueue<>();
+            WebSocket w2 = open("/ws/terminal", f.cookie(), "http://localhost:" + port, in2);
+            send(w2, java.util.Map.of("t", "open", "conv", second.id().toString(), "cols", 80, "rows", 24));
+            assertThat(next(in2, "error").path("message").asString()).contains("Too many terminals");
+            w2.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+
+            // Closing one makes room again.
+            assertThat(api("DELETE", "/api/conversations/" + second.id() + "/terminals/" + open.get(4).id()).statusCode()).isEqualTo(204);
+            open.add(openTerm(f, second.id()));
         } finally {
-            extra.forEach(w -> w.sendClose(WebSocket.NORMAL_CLOSURE, "done"));
+            open.forEach(x -> x.ws().sendClose(WebSocket.NORMAL_CLOSURE, "done"));
         }
     }
 

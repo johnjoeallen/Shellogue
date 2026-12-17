@@ -55,8 +55,10 @@ public class ShellSession {
     // The running command, guarded by `this`.
     private Run run;
 
-    // The interactive terminal, if one is open, guarded by `this`. Closed with the session, so revoking access ends it.
-    private TerminalSession terminal;
+    // The interactive terminals, in the order they were opened, guarded by `this`. All closed with the session, so
+    // blocking or revoking access ends every one of them.
+    private final java.util.Map<String, TerminalSession> terminals = new java.util.LinkedHashMap<>();
+    private int terminalSeq;
 
     private static final class Run {
         final String nonce = HexFormat.of().formatHex(randomBytes(16));
@@ -119,28 +121,94 @@ public class ShellSession {
         }
     }
 
+    /** One terminal as the page lists it. */
+    public record TerminalInfo(String id, int number) { }
+
     /**
-     * Opens an interactive terminal for this conversation, replacing any that is open. It is a separate connection and
-     * shell, started in this conversation's working directory.
+     * Opens another interactive terminal for this conversation (it never replaces one that is open). It is a separate
+     * connection and shell, started in this conversation's working directory. A connection that is refused or does not
+     * answer is tried again a couple of times, since a host that is busy with other logins drops some at random.
+     * {@code onEnd} hears once, whatever the reason, when this terminal ends.
      */
-    public synchronized TerminalSession openTerminal(int cols, int rows, TerminalSession.Listener listener) {
-        closeTerminal();
-        ClientSession s = connector.connect(host, account, userId);
-        try {
-            terminal = TerminalSession.open(s, cols, rows, cwd, listener);
-            lastUsed = Instant.now();
-            return terminal;
-        } catch (IOException | RuntimeException e) {
-            throw new SshFailure(SshFailure.Kind.UNREACHABLE, "Could not open a terminal on " + host.name() + ".", e);
+    public TerminalSession openTerminal(int cols, int rows, java.util.function.Consumer<String> onEnd) {
+        ClientSession s = connectForTerminal();
+        String id = java.util.UUID.randomUUID().toString();
+        synchronized (this) {
+            int number = ++terminalSeq;
+            try {
+                TerminalSession t = TerminalSession.open(id, number, s, cols, rows, cwd, reason -> {
+                    synchronized (ShellSession.this) { terminals.remove(id); }
+                    onEnd.accept(reason);
+                });
+                terminals.put(id, t);
+                lastUsed = Instant.now();
+                return t;
+            } catch (IOException | RuntimeException e) {
+                throw new SshFailure(SshFailure.Kind.UNREACHABLE, "Could not open a terminal on " + host.name() + ".", e);
+            }
         }
     }
 
-    public synchronized boolean terminalOpen() { return terminal != null && terminal.isOpen(); }
+    private ClientSession connectForTerminal() {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return connector.connect(host, account, userId);
+            } catch (SshFailure e) {
+                boolean transientFailure = e.kind() == SshFailure.Kind.UNREACHABLE || e.kind() == SshFailure.Kind.REFUSED;
+                if (!transientFailure || attempt >= TERMINAL_CONNECT_RETRIES) throw e;
+                try {
+                    Thread.sleep(TERMINAL_RETRY_PAUSE_MS * (attempt + 1));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
 
-    public synchronized void closeTerminal() {
-        TerminalSession t = terminal;
-        terminal = null;
-        if (t != null) t.close();
+    static final int TERMINAL_CONNECT_RETRIES = 2;
+    static final long TERMINAL_RETRY_PAUSE_MS = 600;
+
+    /** True if at least one terminal is open. */
+    public synchronized boolean terminalOpen() { return terminals.values().stream().anyMatch(TerminalSession::isOpen); }
+
+    public synchronized int terminalCount() { return terminals.size(); }
+
+    /** The open terminals, oldest first. */
+    public synchronized java.util.List<TerminalInfo> terminalInfos() {
+        return terminals.values().stream().filter(TerminalSession::isOpen).map(x -> new TerminalInfo(x.id(), x.number())).toList();
+    }
+
+    /** One of this conversation's terminals, or null if there is none with that id (including one that ended). */
+    public synchronized TerminalSession terminal(String id) {
+        TerminalSession t = id == null ? null : terminals.get(id);
+        return t != null && t.isOpen() ? t : null;
+    }
+
+    /** Closes one terminal and what runs in it. False if there was none with that id. */
+    public boolean closeTerminal(String id) {
+        TerminalSession t;
+        synchronized (this) { t = terminals.remove(id); }
+        if (t == null) return false;
+        t.close();
+        return true;
+    }
+
+    /** Closes every terminal of this conversation. */
+    public void closeTerminals() {
+        java.util.List<TerminalSession> all;
+        synchronized (this) { all = new java.util.ArrayList<>(terminals.values()); terminals.clear(); }
+        all.forEach(TerminalSession::close);
+    }
+
+    /** Closes terminals nobody has looked at since before {@code cutoff}. Returns how many. */
+    public int closeTerminalsDetachedBefore(Instant cutoff) {
+        java.util.List<TerminalSession> stale;
+        synchronized (this) {
+            stale = terminals.values().stream().filter(x -> { Instant d = x.detachedSince(); return d != null && d.isBefore(cutoff); }).toList();
+        }
+        stale.forEach(x -> closeTerminal(x.id()));
+        return stale.size();
     }
 
     /** What a one-off command printed (output and errors together) and how it ended. */
@@ -220,7 +288,7 @@ public class ShellSession {
 
     public synchronized void close() {
         Run r = run;
-        closeTerminal();
+        closeTerminals();
         closeQuietly();
         if (r != null) finish(r, -1, "The session was closed.");
     }
