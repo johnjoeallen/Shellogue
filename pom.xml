@@ -20,6 +20,7 @@
   <properties>
     <java.version>25</java.version>
     <sshd.version>2.20.1</sshd.version>
+    <commonmark.version>0.33.0</commonmark.version>
   </properties>
 
   <dependencies>
@@ -49,6 +50,26 @@
       <groupId>net.i2p.crypto</groupId>
       <artifactId>eddsa</artifactId>
       <version>0.3.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-tables</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-strikethrough</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-task-list-items</artifactId>
+      <version>${commonmark.version}</version>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>

@@ -1,6 +1,7 @@
 // Native renderers. Visualisation specs are plain data; nothing here evaluates output as code.
 import { h, s, clear } from './dom.js';
 import { formatBytes } from './format.js';
+import { renderDocument } from './document.js';
 
 const colour = (pct) => (pct >= 90 ? 'var(--red)' : pct >= 80 ? 'var(--yellow)' : 'var(--teal)');
 
@@ -145,6 +146,7 @@ export function renderNative(ds) {
     case 'bars': return renderBars(ds);
     case 'donut': return renderDonut(ds);
     case 'tree': return renderTree(ds);
+    case 'document': return renderDocument(ds);
     default: return renderTable(ds);
   }
 }

@@ -3,7 +3,7 @@
 A **recipe** tells Shellogue how to turn one command's output into something it can draw: a table, capacity bars, a
 ring, or a tree. Recipes are small JSON files, not code. Adding a command means adding a file; nothing is compiled.
 
-The built-in recipes live in `src/main/resources/visualisers/` (`df`, `free`, `lsblk`, `ps`, `ip`). Read those first:
+The built-in recipes live in `src/main/resources/visualisers/` (`df`, `free`, `lsblk`, `ps`, `ip`, and `markdown`, `json-file`, `csv-file` and `tsv-file` for files read with `cat`, `bat` or `head`). Read those first:
 they are short.
 
 ## How it runs
@@ -44,6 +44,7 @@ missing field) makes the recipe produce nothing, so you see the real output inst
 | `title` | Heading shown over the result. |
 | `match.command` | Regular expression tested against the command. Anchor it with `^`: `echo df -h` should not match. |
 | `match.firstLine` | Optional regular expression the first non-blank output line must match. This is what stops `df -i` or `ps aux` from being misread. |
+| `match.as` | Optional list of names (`["md", "markdown"]`: lower case letters and digits) under which `/render <name>` runs this recipe on the last output, whatever command made it. The command and first-line patterns are not checked then; the steps still must succeed. |
 | `vars` | Values read from the command line, for steps to use (below). |
 | `steps` | The pipeline, below. |
 | `view` | How to draw the result, below. |
@@ -66,6 +67,10 @@ quietly do nothing.
 | `unpivot` | table | table | `nameColumn`, `valueColumn`, `drop`: turns each remaining column of each row into a (name, value) row. A missing value fails. |
 | `convert` | table | table | A map of column to type (below). |
 | `tree` | JSON list of objects | tree | `label` (key shown), `children` (key holding the nested list, default `children`), `detail` (keys joined after the label; text, or lists of text), `separator` |
+
+| `document` | text | document | `format` (required): `"markdown"`. Parses CommonMark with GitHub tables, strikethrough and task lists into plain data (below). Fails on blank text, on more than 256 KiB, or on too many nodes or levels. |
+| `csv` | text | table | `delimiter` (a comma, `;`, a tab `"\t"` or `\|`; default comma), `header` (default true: the first line names the columns, otherwise "Column 1", "Column 2"), `numbers` (default true: a column whose every value is a plain number becomes numbers). RFC 4180 quoting. Fails unless every row has as many fields as the header, with at most 5000 rows and 100 columns. |
+| `outline` | JSON of any shape | tree | none (`true`). An object's keys and an array's positions (`[0]`, `[1]`) are the labels; a plain value is the detail, and a container shows `{n}` or `[n]`. A single value or an empty container fails. |
 
 A `table` step puts every field after the last named column into the last column, so a mount point with a space in it
 stays whole. Any step can carry `"when": {"var": "human", "is": true}` to run only when a declared variable has that value.
@@ -96,6 +101,7 @@ Within one bundle of short flags (`-bm`), the first rule that matches wins, not 
 | `donut` | A ring of used against total | `label` and `value` (columns), `total`, `used`, `remaining` (the row labels to take the figures from) |
 | `table` | A sortable table | `sortable`, and optionally `label` and `value`, which enable the Chart button (a bar chart of the largest values) |
 | `tree` | An expandable tree | none |
+| `document` | A formatted document | none; needs a `document` step |
 
 Columns not shown on the line are available under the arrow at the start of each bar. The view may only name columns
 and rows that exist and are the right type; otherwise the recipe produces nothing.
@@ -112,6 +118,8 @@ This is what the page receives, and what any future consumer (such as the AI ass
 ```
 
 A tree has `"kind": "tree"` and `roots`, each `{label, detail, children}`.
+
+A document has `"kind": "document"`, `"format": "markdown"` and `blocks`: headings `{t:"h", level, c}`, paragraphs `{t:"p", c}`, code `{t:"code", lang, text}`, quotes, lists (`ul`/`ol` with `items`, each with an optional `task` and its blocks), tables, rules, and raw HTML kept as literal text `{t:"html", text}`. Inline content `c` is a list of `text`, `code`, `em`, `strong`, `del`, `br`, `link` (an `http`/`https` `url` only) and `img` (named, never loaded). Nothing in it is markup.
 
 ## Writing your own
 

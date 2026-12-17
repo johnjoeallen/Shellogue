@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 @RestController
 class VisualiseController {
 
-    record Request(String command, String output) { }
+    record Request(String command, String output, String as) { }
 
     private final Visualiser visualiser;
 
@@ -25,7 +25,10 @@ class VisualiseController {
     ResponseEntity<JsonNode> visualise(@RequestBody Request body) {
         if (body == null || body.command() == null || body.output() == null) return ResponseEntity.badRequest().build();
         if (body.output().length() > Visualiser.MAX_OUTPUT) return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE).build();
-        JsonNode ds = visualiser.visualise(body.command(), OutputSanitizer.clean(body.output()));
+        boolean forced = body.as() != null && !body.as().isBlank();
+        if (forced && !visualiser.knows(body.as())) return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        String clean = OutputSanitizer.clean(body.output());
+        JsonNode ds = forced ? visualiser.visualiseAs(body.command(), clean, body.as()) : visualiser.visualise(body.command(), clean);
         return ds == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(ds);
     }
 }

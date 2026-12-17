@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 
 /** What flows between the steps of a recipe. */
 sealed interface Data {
@@ -27,4 +28,7 @@ sealed interface Data {
     record Node(String label, String detail, List<Node> children) { }
 
     record Tree(List<Node> roots) implements Data { }
+
+    /** A formatted document: {@code format} says how it was written ("markdown"), {@code blocks} is the plain-data tree built from it. */
+    record Doc(String format, ArrayNode blocks) implements Data { }
 }

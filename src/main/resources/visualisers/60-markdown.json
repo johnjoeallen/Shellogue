@@ -1,0 +1,21 @@
+{
+  "id": "markdown",
+  "title": "Document",
+  "match": {
+    "command": "(?i)^(?:cat|(?:bat|batcat)(?:\\s+(?:-p|-pp|-P|--plain|--paging=never|--color=never|--style=plain))*|head(?:\\s+(?:-n\\s*\\d+|-\\d+|--lines=\\d+))?)\\s+(?:'[^']+'|\"[^\"$`\\\\]+\"|[^\\s'\"|;&<>()`\\\\*?\\[\\]{}!#]+)(?<=\\.(?:md|markdown)['\\\"]?)\\s*$",
+    "as": [
+      "md",
+      "markdown"
+    ]
+  },
+  "steps": [
+    {
+      "document": {
+        "format": "markdown"
+      }
+    }
+  ],
+  "view": {
+    "type": "document"
+  }
+}

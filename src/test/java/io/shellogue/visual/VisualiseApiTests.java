@@ -90,6 +90,38 @@ class VisualiseApiTests {
                 .andExpect(status().isNoContent());
     }
 
+    private static String bodyAs(String command, String output, String as) {
+        return "{\"command\":" + quote(command) + ",\"output\":" + quote(output) + ",\"as\":" + quote(as) + "}";
+    }
+
+    @Test
+    void renderAsRunsTheNamedRecipeOnOutputFromAnyCommand() throws Exception {
+        var session = signedIn();
+        mvc.perform(post("/api/visualise").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyAs("curl -s https://example.org/README", "# Hi\n\nSome *text*.\n", "md")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kind").value("document"))
+                .andExpect(jsonPath("$.adapter").value("markdown"))
+                .andExpect(jsonPath("$.blocks[0].t").value("h"));
+        mvc.perform(post("/api/visualise").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyAs("whatever", "a,b\n1,2\n", "csv")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.kind").value("table")).andExpect(jsonPath("$.rows[0].a").value(1));
+        // Output that is not what was asked for: nothing, so the page keeps the text.
+        mvc.perform(post("/api/visualise").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyAs("whatever", "just some words", "csv")))
+                .andExpect(status().isNoContent());
+        // A name that is not one of the render names (a recipe id is not a name) is not found, so the page can say so.
+        for (String name : new String[] { "nope", "df", "document", "../x" }) {
+            mvc.perform(post("/api/visualise").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content(bodyAs("df -h", "Filesystem Size Used Avail Use% Mounted on\n/dev/sda1 100G 50G 50G 50% /\n", name)))
+                    .andExpect(status().isNotFound());
+        }
+        // An empty name means "no name": the command is matched as usual.
+        mvc.perform(post("/api/visualise").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyAs("df -h", "Filesystem Size Used Avail Use% Mounted on\n/dev/sda1 100G 50G 50G 50% /\n", "")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.adapter").value("df"));
+    }
+
     @Test
     void badOrOversizedRequestsAreRefusedNotParsed() throws Exception {
         var session = signedIn();

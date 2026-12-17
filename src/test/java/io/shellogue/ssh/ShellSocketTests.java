@@ -171,6 +171,22 @@ class ShellSocketTests {
         JsonNode psEnd = next(in, "end");
         assertThat(psEnd.path("dataset").path("adapter").asString()).isEqualTo("ps");
         assertThat(psEnd.path("dataset").path("rows").size()).isGreaterThan(0);
+
+        // A file read with cat or head is recognised by its extension and arrives as a document; a pipe, or a file the
+        // command does not name, does not. The same output is also what /render would be given.
+        target.execInContainer("sh", "-c", "printf '# Notes\\n\\nSome *text* and a [link](https://example.org/).\\n\\n- one\\n- two\\n' > /tmp/notes.md && printf 'a,b\\n1,2\\n' > /tmp/t.csv");
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "4", "cmd", "cat /tmp/notes.md")), true);
+        JsonNode mdEnd = next(in, "end");
+        assertThat(mdEnd.path("dataset").path("kind").asString()).isEqualTo("document");
+        assertThat(mdEnd.path("dataset").path("view").path("type").asString()).isEqualTo("document");
+        assertThat(mdEnd.path("dataset").path("blocks").get(0).path("t").asString()).isEqualTo("h");
+        assertThat(mdEnd.path("dataset").path("blocks").size()).isEqualTo(3);
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "5", "cmd", "head -n 1 /tmp/notes.md")), true);
+        assertThat(next(in, "end").path("dataset").path("blocks").get(0).path("t").asString()).isEqualTo("h");
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "6", "cmd", "cat /tmp/t.csv")), true);
+        assertThat(next(in, "end").path("dataset").path("kind").asString()).isEqualTo("table");
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "7", "cmd", "cat /tmp/notes.md | cat")), true);
+        assertThat(next(in, "end").has("dataset")).as("a pipe is not the file").isFalse();
         // The shell opening and the command, with its exact text, are in the audit log.
         var events = audit.recent(50, null);
         assertThat(events).anyMatch(e -> e.actor().equals("carol") && e.action().equals("shell.open") && e.target().equals("tester@harness"));

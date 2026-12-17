@@ -205,3 +205,33 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
   .app.has-help .help-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); z-index: 20; box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
 }
 @media (max-width: 720px) { .app.has-help { grid-template-columns: minmax(0, 1fr); } }
+
+/* A file shown as a document (cat README.md with visualisation on, or /render md) */
+.doc { font: 14px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-wrap: anywhere; max-width: 78ch; }
+.doc > :first-child { margin-top: 0; }
+.doc-h { font-weight: 700; margin: 1.3em 0 .5em; line-height: 1.25; color: #fff; }
+.doc-h1 { font-size: 1.7em; padding-bottom: .25em; border-bottom: 1px solid var(--line); }
+.doc-h2 { font-size: 1.4em; padding-bottom: .2em; border-bottom: 1px solid var(--line); }
+.doc-h3 { font-size: 1.2em; } .doc-h4 { font-size: 1.05em; } .doc-h5, .doc-h6 { font-size: .95em; color: var(--muted); }
+.doc-p { margin: .6em 0; }
+.doc-code, .doc-pre code { font: 12.5px/1.5 var(--mono); }
+.doc-code { background: var(--panel-2); padding: .1em .4em; border-radius: 4px; }
+.doc-pre { position: relative; margin: .8em 0; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: auto; white-space: pre; }
+.doc-lang { position: absolute; top: 4px; right: 8px; font: 11px var(--mono); color: var(--muted); }
+.doc-html { border-style: dashed; color: var(--muted); }
+.doc-quote { margin: .8em 0; padding: .1em 1em; border-left: 3px solid var(--accent); color: #c3cfdf; }
+.doc-list { margin: .5em 0; padding-left: 1.6em; }
+.doc-list li { margin: .2em 0; }
+.doc-list li > .doc-p { margin: .15em 0; }
+/* Only a task item loses its bullet (it has a box instead); the text follows the box on the same line. */
+.doc-list li.doc-task { list-style: none; margin-left: -1.3em; }
+.doc-list li.doc-task > .doc-p:first-of-type { display: inline; margin: 0; }
+.doc-box { color: var(--teal); }
+.doc-hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
+.doc-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.doc-img { color: var(--muted); font-style: italic; }
+.doc-table-wrap { overflow-x: auto; margin: .8em 0; }
+.doc-table { border-collapse: collapse; }
+.doc-cell { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
+th.doc-cell { background: var(--panel-2); }
+.doc-center { text-align: center; } .doc-right { text-align: right; }

@@ -75,5 +75,16 @@ public class RecipeRegistry {
 
     List<Recipe> all() { return recipes; }
 
+    /** The recipe a /render name asks for, or null. */
+    Recipe named(String name) {
+        for (Recipe r : recipes) if (r.answersTo(name)) return r;
+        return null;
+    }
+
+    /** Every name /render accepts, sorted. */
+    public List<String> renderNames() {
+        return recipes.stream().flatMap(r -> r.names().stream()).distinct().sorted().toList();
+    }
+
     public List<String> ids() { return recipes.stream().map(Recipe::id).toList(); }
 }

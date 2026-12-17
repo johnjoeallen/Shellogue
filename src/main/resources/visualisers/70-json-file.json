@@ -1,0 +1,21 @@
+{
+  "id": "json-file",
+  "title": "JSON",
+  "match": {
+    "command": "(?i)^(?:cat|(?:bat|batcat)(?:\\s+(?:-p|-pp|-P|--plain|--paging=never|--color=never|--style=plain))*|head(?:\\s+(?:-n\\s*\\d+|-\\d+|--lines=\\d+))?)\\s+(?:'[^']+'|\"[^\"$`\\\\]+\"|[^\\s'\"|;&<>()`\\\\*?\\[\\]{}!#]+)(?<=\\.(?:json)['\\\"]?)\\s*$",
+    "as": [
+      "json"
+    ]
+  },
+  "steps": [
+    {
+      "json": true
+    },
+    {
+      "outline": true
+    }
+  ],
+  "view": {
+    "type": "tree"
+  }
+}

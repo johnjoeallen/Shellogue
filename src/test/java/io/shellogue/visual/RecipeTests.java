@@ -337,7 +337,7 @@ class RecipeTests {
         java.nio.file.Files.writeString(dir.resolve("a-uptime.json"), "{\"id\":\"uptime\",\"match\":{\"command\":\"^uptime\"},\"steps\":[{\"table\":{\"columns\":[\"Time\",\"Up\"],\"header\":false}}],\"view\":{\"type\":\"table\"}}");
         java.nio.file.Files.writeString(dir.resolve("df.json"), "{\"id\":\"df\",\"match\":{\"command\":\"^df\"},\"steps\":[{\"table\":{\"columns\":[\"X\"],\"header\":false}}],\"view\":{\"type\":\"table\"}}");
         var registry = new RecipeRegistry(dir.toString());
-        assertThat(registry.ids()).containsExactly("uptime", "df", "free", "lsblk", "ps", "ip");
+        assertThat(registry.ids()).containsExactly("uptime", "df", "free", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
         var v = new Visualiser(registry);
         assertThat(v.visualise("df -h", "hello\n").get("columns").get(0).get("name").asString()).as("the site df replaced the shipped one").isEqualTo("X");
 
@@ -347,6 +347,6 @@ class RecipeTests {
 
     @Test
     void theShippedRecipesAreTheOnesWeDocument() {
-        assertThat(new RecipeRegistry("").ids()).containsExactly("df", "free", "lsblk", "ps", "ip");
+        assertThat(new RecipeRegistry("").ids()).containsExactly("df", "free", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
     }
 }

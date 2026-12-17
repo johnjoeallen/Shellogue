@@ -133,6 +133,7 @@ const handlers = {
   chart: (c, args) => retro(c, 'chart', args),
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
+  render: (c, args) => renderAs(c, (args[0] || '').toLowerCase()),
   watch: (c, args) => (c.live ? note(c, 'Not available yet', '/watch is not implemented for live hosts yet.') : startWatch(c, args)),
   stop: (c) => {
     if (c.live) {
@@ -239,16 +240,45 @@ function retro(conv, view, args = []) {
   if (!setView(b, view)) note(conv, `Cannot render as ${view}`, `This output is a ${b.dataset.kind}; ${view} does not apply. Raw output is unchanged.`, 'error');
 }
 
+/** The output /render works on: the one selected, or else the latest finished one that has text. */
+function outputTarget(conv) {
+  const eligible = (b) => b.type === 'out' && !b.running && b.raw;
+  return state.selected && conv.blocks.includes(state.selected) && eligible(state.selected) ? state.selected : [...conv.blocks].reverse().find(eligible);
+}
+
+/**
+ * /render shows output the way its content suggests. With no name it shows the structured view the command already earned
+ * (a file read with cat, bat or head is recognised by its extension); with a name (md, json, csv, tsv) the server is asked to
+ * read the output as that, whatever command made it. Nothing is re-run, and the raw output is always kept.
+ */
+async function renderAs(conv, as) {
+  if (visualOff(conv, '/render')) return;
+  const b = outputTarget(conv);
+  if (!b) return note(conv, 'Nothing to render', 'Run a command first, for example cat README.md.', 'error');
+  if (b.truncated) return note(conv, 'Cannot render this', 'The output was cut off at the size limit, so it would not be the whole file. Raw output is unchanged.', 'error');
+  if (!as) {
+    if (!b.dataset) return note(conv, 'Nothing to render', 'No recipe recognises this output. Say what it is: /render md, /render json, /render csv or /render tsv.', 'error');
+    setView(b, nativeChip(b.dataset));
+    return;
+  }
+  const ds = await visualise(csrfHeaders(), b.cmd, b.raw, as);
+  if (ds === 'unknown') return note(conv, 'Unknown format', `"${as}" is not a format I can render. Use md (or markdown), json, csv or tsv.`, 'error');
+  if (!ds) return note(conv, `Cannot render as ${as}`, `This output does not read as ${as}. Raw output is unchanged.`, 'error');
+  b.dataset = ds;
+  setView(b, nativeChip(ds));
+}
+
 /** Which toolbar button the native view corresponds to. */
 function nativeChip(ds) {
   if (!ds) return null;
-  return ds.kind === 'tree' ? 'tree' : nativeIsChart(ds) ? 'chart' : 'table';
+  return ds.kind === 'tree' ? 'tree' : ds.kind === 'document' ? 'document' : nativeIsChart(ds) ? 'chart' : 'table';
 }
 
 function viewsFor(b) {
   if (!b.dataset) return [];
   const ds = b.dataset;
   if (ds.kind === 'tree') return ['tree'];
+  if (ds.kind === 'document') return ['document'];
   return nativeIsChart(ds) || (ds.labelColumn && ds.valueColumn) ? ['table', 'chart'] : ['table'];
 }
 
@@ -372,7 +402,7 @@ function outputCard(b) {
   const owner = state.conversations.find((c) => c.blocks.includes(b));
   const offerVisual = !!b.dataset && (owner?.visual || b.view !== 'raw');
   const views = offerVisual ? ['raw', ...viewsFor(b)] : [];
-  const label = { raw: 'Raw', table: 'Table', chart: 'Chart', tree: 'Tree' };
+  const label = { raw: 'Raw', table: 'Table', chart: 'Chart', tree: 'Tree', document: 'Document' };
   const showTitle = b.view !== 'raw' && b.dataset;
   const failed = !b.running && b.exit !== 0;
   return h('div', { class: 'msg' }, h('div', {

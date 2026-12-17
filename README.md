@@ -59,7 +59,7 @@ Visualisation is off by default, independent of AI, and toggled per conversation
 - Deterministic **recipes** turn a command's output into a typed dataset. A recipe is a small JSON file: which commands it applies to, a short pipeline of steps, and how to draw the result. The server runs them when a command ends (so they are tested in CI), and the page only draws datasets. See [Visualisation recipes](docs/visualisation-recipes.md).
 - Renderers are native components (capacity bars, a memory donut, device trees, sortable tables, bar charts and live line plots), never generated JavaScript or HTML.
 - Unrecognised or ambiguous output falls back to raw text. Raw output is always kept, and the renderer never invents columns, units or values.
-- Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart and Tree buttons or `/chart`, `/table` and `/tree`.
+- Any compatible earlier block can be converted without re-running the command, using the Raw, Table, Chart, Tree and Document buttons or `/chart`, `/table`, `/tree` and `/render`.
 
 Commands with a visualisation today. The match is on the command's first word, then the output must have the expected shape; otherwise it stays raw text.
 
@@ -70,10 +70,25 @@ Commands with a visualisation today. The match is on the command's first word, t
 | `lsblk -J` | Expandable tree of block devices | Needs the JSON flag. Plain `lsblk` stays text. |
 | `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
 | `ip -j addr` (also `link`, `-json`) | Sortable table of interfaces: state, MTU, MAC, first address | Needs the JSON flag. Plain `ip addr` stays text. |
+| `cat`, `bat` / `batcat` or `head -n N` on one `.md` or `.markdown` file | A rendered document: headings, lists, task lists, code, tables, quotes, links | Exactly one file and no other flags (`bat` may have `--plain`, `-p`, `-P`, `--paging=never`, `--color=never`). A pipe, a redirect, several files or `cat -n` stays text, because the text is no longer the file. |
+| the same on a `.json` file | Expandable tree of any JSON | Must parse as JSON. |
+| the same on a `.csv` or `.tsv` file | Sortable table; columns that are all numbers become numbers | Every row must have the same number of fields as the header. |
 
 ![Network interfaces from ip -j addr as a table of interface, state, MTU, MAC and first address](docs/images/ui-network-interfaces.png)
 
 *`ip -j addr`, drawn by a recipe: this one is a short JSON file, not code.*
+
+### Files as documents, and /render
+
+`cat README.md` with visualisation on shows the file as a document rather than as marked-up text, and `cat data.csv` or `cat package.json` as a table or a tree. The extension on the one file you named decides, and the raw text is always one click away on the Raw button.
+
+![A README drawn as a document: headings, nested bullets, task boxes, a quote, a code block with its language, an aligned table, and a link](docs/images/ui-markdown.png)
+
+If the command does not say what the text is (`curl -s https://…/README`, or a file with no extension), say so afterwards: `/render md`, `/render json`, `/render csv` or `/render tsv` reads the last output (or the selected one) as that, without running anything again. `/render` on its own shows the structured view a block already has. `/render` needs visualisation on, like `/chart`, and refuses output that was cut off at the size limit, so you never see half a file presented as the whole.
+
+![cat data.csv drawn as a sortable table with numbers right-aligned, below a cat -n of the README left as raw text](docs/images/ui-csv-file.png)
+
+A markdown file is untrusted text, so it is never turned into HTML. The server parses it with [commonmark-java](https://github.com/commonmark/commonmark-java) (CommonMark with GitHub tables, strikethrough and task lists) into plain data, and the page draws that data with fixed components, inserting every string as text. Raw HTML in a file is shown as text, never run, and HTML comments are dropped. A link keeps its address only if it is `http` or `https` (a `javascript:` address, a relative path or anything else leaves just the words), links open in a new tab with `noopener noreferrer`, and images are never fetched: they show as `[image] alt text` with a link. A document over 256 KiB, or one with an extreme number of nodes or levels of nesting, is shown as text.
 
 Adding a command is adding a file, not code: a recipe in `src/main/resources/visualisers/`, or in a directory named by `SHELLOGUE_VISUAL_RECIPES_DIR` (which can replace a built-in one). The language has no loops or code, every run has time and size limits, and a recipe that does not fit the output shows the raw text. [Visualisation recipes](docs/visualisation-recipes.md) is the reference, with a worked example (`ss`).
 
@@ -101,11 +116,12 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 | `free -m` | Memory breakdown |
 | `lsblk -J` | Device tree |
 | `ps` | Sortable table and bar chart |
-| `du`, `ip -j addr`, `ss`, `vmstat`, `journalctl -o json`, `docker stats`, JSON/CSV/TSV, `git diff` | Planned |
+| `cat` / `bat` / `head` on `.md`, `.json`, `.csv`, `.tsv` | Document, tree, sortable table |
+| `du`, `ss`, `vmstat`, `journalctl -o json`, `docker stats`, `git diff` | Planned |
 
 ### Slash commands
 
-`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
 
 ### Manual pages: /man and /info
 
@@ -179,6 +195,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Audit log.** Every sign-in (and failure and lock-out), password change, reset, user or host change, grant and revoke, key install, shell opened, and each command with its exact text and who ran it, is written to an append-only, hash-chained log (`/admin/audit`, administrators only). The database refuses edits and deletes, and the page shows whether the chain still verifies. A command is logged before it runs, and if the log cannot be written the command does not run. It never contains passwords, private keys or tokens. See [ADR 0006](docs/adr/0006-audit-log-throttling-and-email-links.md).
 - **Sign-in throttling.** Failed sign-ins are counted per account (by the account the name or email resolves to, and unknown names count the same) and per address. After five failures in 15 minutes the account refuses sign-in, even with the right password, until they age out.
 - **Forgot password.** `/forgot` emails a single-use link, valid for 15 minutes, that either signs you in or lets you choose a new password. The answer is the same whether or not the account exists, requests are rate limited, and the link's host is taken from the browser only if it is in `SHELLOGUE_ALLOWED_ORIGINS`. A sign-in link also clears a lock-out. It needs SMTP configured and an email address on the account.
+- **Files as documents.** With visualisation on, `cat`, `bat` or `head` on a markdown, JSON, CSV or TSV file shows a rendered document, tree or table; `/render md|json|csv|tsv` does it for any output.
 - **Manual pages.** `/man` and `/info` show the host's manual pages and Info nodes beside the conversation, with cross-references as links.
 - **Command history.** Up and Down in the command box walk the commands you sent in this tab.
 - **Demo sandboxes (off by default).** A user flagged as a *demo user* can click "Debian 13" or "Ubuntu 24.04" and get a throwaway machine as their only host, with no administrator involved, and can use nothing else. It is an ordinary SSH target using the normal key, host and shell code. The containers run as rootless Podman on a dedicated virtual machine with no network access, and Shellogue reaches that VM only through one restricted SSH command, so the web app holds no container runtime credential. Idle sandboxes are removed. With `SHELLOGUE_DEMO_SIGNUP=true` anyone can ask for a demo with just an email address: they open the emailed link, get a demo account that lasts 24 hours, and everything is thrown away afterwards. See [Running a demo](docs/running-a-demo.md), [the specification](docs/demo-sandboxes.md) and [ADR 0007](docs/adr/0007-demo-sandboxes.md).
@@ -267,4 +284,4 @@ docs/                              threat model and architecture decision record
 
 ## Stack
 
-Spring Boot 4.2 on Java 25, PostgreSQL with Flyway, Spring Security. Apache MINA SSHD is the SSH library, and xterm.js 6.0.0 provides the terminal view (vendored under `static/vendor/xterm/`, not installed through npm).
+Spring Boot 4.2 on Java 25, PostgreSQL with Flyway, Spring Security. Apache MINA SSHD is the SSH library, commonmark-java parses markdown files on the server, and xterm.js 6.0.0 provides the terminal view (vendored under `static/vendor/xterm/`, not installed through npm).

@@ -34,7 +34,7 @@ final class Steps {
 
     // ---------------------------------------------------------------- parsing
 
-    static final Set<String> OPERATIONS = Set.of("json", "path", "table", "rows", "filter", "unpivot", "convert", "tree");
+    static final Set<String> OPERATIONS = Set.of("json", "path", "table", "rows", "filter", "unpivot", "convert", "tree", "document", "csv", "outline");
 
     /** Reads one step. {@code vars} are the variable names the recipe declares. */
     static Step parse(JsonNode def, Set<String> vars) {
@@ -58,6 +58,9 @@ final class Steps {
             case "unpivot" -> UnpivotStep.parse(body);
             case "convert" -> ConvertStep.parse(body, vars);
             case "tree" -> TreeStep.parse(body);
+            case "document" -> DocumentStep.parse(body);
+            case "csv" -> CsvStep.parse(body);
+            case "outline" -> new OutlineStep();
             default -> throw new IllegalStateException(op);
         };
         if (when == null) return step;
@@ -375,6 +378,173 @@ final class Steps {
         }
     }
 
+    /** Text to a document. {@code format} is "markdown". */
+    private record DocumentStep(String format) implements Step {
+        static DocumentStep parse(JsonNode b) {
+            known(b, "format");
+            String format = text(b, "format", null, true);
+            if (!format.equals("markdown")) throw new IllegalArgumentException("document: unknown format \"" + format + "\" (known: markdown)");
+            return new DocumentStep(format);
+        }
+
+        @Override public Data apply(Data in, Run run) {
+            String text = need(in, Data.Text.class, "document").value();
+            if (text.isBlank()) throw new RecipeFailure("there is nothing to show");
+            return new Data.Doc(format, Markdown.convert(text, run.guard()));
+        }
+    }
+
+    static final int MAX_COLUMNS = 100;
+
+    /**
+     * Text to a table, read as CSV (RFC 4180: quoted fields, doubled quotes, newlines inside quotes). {@code delimiter} is
+     * one of a comma, semicolon, tab or bar. {@code header} (default true) says the first line names the columns; otherwise
+     * they are called "Column 1", "Column 2". {@code numbers} (default true) turns a column into numbers when every value
+     * in it is a plain number. Every row must have as many fields as the header, or the output is not treated as CSV.
+     */
+    private record CsvStep(char delimiter, boolean header, boolean numbers) implements Step {
+        static CsvStep parse(JsonNode b) {
+            known(b, "delimiter", "header", "numbers");
+            String d = text(b, "delimiter", ",", false);
+            if (d.equals("\\t")) d = "\t";
+            if (d.length() != 1 || ",;\t|".indexOf(d.charAt(0)) < 0) throw new IllegalArgumentException("csv: \"delimiter\" must be a comma, a semicolon, a tab (\\t) or a bar");
+            return new CsvStep(d.charAt(0), flag(b, "header", true), flag(b, "numbers", true));
+        }
+
+        @Override public Data apply(Data in, Run run) {
+            String text = need(in, Data.Text.class, "csv").value();
+            List<List<String>> records = records(text, run);
+            if (records.size() < (header ? 2 : 1)) throw new RecipeFailure("there are no rows");
+            int width = records.get(0).size();
+            if (width < 2) throw new RecipeFailure("one column is not a table");
+            if (width > MAX_COLUMNS) throw new RecipeFailure("more than " + MAX_COLUMNS + " columns");
+            for (List<String> r : records) if (r.size() != width) throw new RecipeFailure("the rows do not all have " + width + " fields");
+
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < width; i++) {
+                String n = header ? records.get(0).get(i).strip() : "";
+                if (n.isEmpty()) n = "Column " + (i + 1);
+                String unique = n;
+                for (int k = 2; names.contains(unique); k++) unique = n + " (" + k + ")";
+                names.add(unique);
+            }
+            List<List<String>> body = records.subList(header ? 1 : 0, records.size());
+            boolean[] numeric = new boolean[width];
+            for (int c = 0; c < width; c++) {
+                numeric[c] = numbers;
+                for (List<String> r : body) if (numeric[c] && !NUMBER.matcher(r.get(c).strip()).matches()) numeric[c] = false;
+            }
+            List<Data.Col> cols = new ArrayList<>();
+            for (int c = 0; c < width; c++) cols.add(new Data.Col(names.get(c), numeric[c] ? "number" : "string", null));
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (List<String> r : body) {
+                run.guard().check();
+                Map<String, Object> row = new LinkedHashMap<>();
+                for (int c = 0; c < width; c++) {
+                    String v = r.get(c);
+                    row.put(names.get(c), numeric[c] ? number(v.strip()) : v);
+                }
+                rows.add(row);
+            }
+            return new Data.Table(cols, rows);
+        }
+
+        private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9]\\d{0,14})(?:\\.\\d{1,10})?");
+
+        private static Object number(String s) {
+            return s.contains(".") ? (Object) Double.valueOf(s) : (Object) Long.valueOf(s);
+        }
+
+        private List<List<String>> records(String text, Run run) {
+            List<List<String>> out = new ArrayList<>();
+            List<String> fields = new ArrayList<>();
+            StringBuilder field = new StringBuilder();
+            boolean quoted = false, wasQuoted = false;
+            int n = text.length();
+            for (int i = 0; i < n; i++) {
+                if ((i & 0x3FF) == 0) run.guard().check();
+                char c = text.charAt(i);
+                if (quoted) {
+                    if (c == '"') {
+                        if (i + 1 < n && text.charAt(i + 1) == '"') { field.append('"'); i++; } else quoted = false;
+                    } else field.append(c);
+                } else if (c == '"' && field.length() == 0 && !wasQuoted) {
+                    quoted = true;
+                    wasQuoted = true;
+                } else if (c == delimiter) {
+                    fields.add(field.toString());
+                    field.setLength(0);
+                    wasQuoted = false;
+                } else if (c == '\n' || c == '\r') {
+                    if (c == '\r' && i + 1 < n && text.charAt(i + 1) == '\n') i++;
+                    endRecord(out, fields, field, wasQuoted);
+                    wasQuoted = false;
+                    if (out.size() > MAX_ROWS + 1) throw new RecipeFailure("more than " + MAX_ROWS + " rows");
+                } else {
+                    if (wasQuoted) throw new RecipeFailure("text after a closing quote");
+                    field.append(c);
+                }
+            }
+            if (quoted) throw new RecipeFailure("a quote is never closed");
+            endRecord(out, fields, field, wasQuoted);
+            return out;
+        }
+
+        /** A line with nothing on it is skipped; anything else ends a record. */
+        private static void endRecord(List<List<String>> out, List<String> fields, StringBuilder field, boolean wasQuoted) {
+            if (fields.isEmpty() && field.length() == 0 && !wasQuoted) return;
+            fields.add(field.toString());
+            out.add(new ArrayList<>(fields));
+            fields.clear();
+            field.setLength(0);
+        }
+    }
+
+    /**
+     * Parsed JSON of any shape to a tree: an object's keys and an array's positions ([0], [1]) are the labels, and a plain
+     * value is shown after its label. A single value on its own is not a tree.
+     */
+    private record OutlineStep() implements Step {
+        private static final int MAX_TEXT = 200;
+
+        @Override public Data apply(Data in, Run run) {
+            JsonNode root = need(in, Data.Json.class, "outline").node();
+            if (!root.isObject() && !root.isArray()) throw new RecipeFailure("a single value is not a tree");
+            if (root.size() == 0) throw new RecipeFailure("it is empty");
+            int[] count = { 0 };
+            List<Data.Node> roots = new ArrayList<>();
+            children(root, 0, count, run, roots);
+            return new Data.Tree(roots);
+        }
+
+        private void children(JsonNode container, int depth, int[] count, Run run, List<Data.Node> into) {
+            if (container.isObject()) {
+                for (var e : container.properties()) into.add(node(e.getKey(), e.getValue(), depth, count, run));
+            } else {
+                int i = 0;
+                for (JsonNode v : container) into.add(node("[" + i++ + "]", v, depth, count, run));
+            }
+        }
+
+        private Data.Node node(String label, JsonNode v, int depth, int[] count, Run run) {
+            run.guard().check();
+            if (depth > MAX_DEPTH || ++count[0] > MAX_NODES) throw new RecipeFailure("the tree is too large");
+            List<Data.Node> kids = new ArrayList<>();
+            String detail;
+            if (v.isObject()) {
+                detail = "{" + v.size() + "}";
+                children(v, depth + 1, count, run, kids);
+            } else if (v.isArray()) {
+                detail = "[" + v.size() + "]";
+                children(v, depth + 1, count, run, kids);
+            } else {
+                String s = v.isNull() ? "null" : v.isString() ? v.asString() : v.toString();
+                detail = s.length() > MAX_TEXT ? s.substring(0, MAX_TEXT) + "\u2026" : s;
+            }
+            return new Data.Node(label.length() > MAX_TEXT ? label.substring(0, MAX_TEXT) + "\u2026" : label, detail, kids);
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static <T extends Data> T need(Data in, Class<T> type, String step) {
@@ -387,6 +557,14 @@ final class Steps {
         if (!b.isObject()) throw new IllegalArgumentException("expected an object of options");
         Set<String> ok = Set.of(allowed);
         for (var e : b.properties()) if (!ok.contains(e.getKey())) throw new IllegalArgumentException("unknown option \"" + e.getKey() + "\" (known: " + new java.util.TreeSet<>(ok) + ")");
+    }
+
+    /** A true/false option; anything else is an error, so a typo such as "yes" cannot quietly mean something. */
+    static boolean flag(JsonNode b, String key, boolean fallback) {
+        JsonNode v = b.get(key);
+        if (v == null || v.isNull()) return fallback;
+        if (!v.isBoolean()) throw new IllegalArgumentException("\"" + key + "\" must be true or false");
+        return v.asBoolean();
     }
 
     static String text(JsonNode b, String key, String fallback, boolean required) {

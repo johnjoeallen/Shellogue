@@ -20,7 +20,7 @@ import tools.jackson.databind.node.ObjectNode;
 final class Recipe {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
-    private static final Set<String> VIEWS = Set.of("bars", "donut", "table", "tree");
+    private static final Set<String> VIEWS = Set.of("bars", "donut", "table", "tree", "document");
     private static final long BUDGET_MILLIS = 1500;
 
     /** A variable read from the command line, such as the unit {@code free -m} prints in. The last argument that matches a rule wins. */
@@ -32,15 +32,17 @@ final class Recipe {
     private final String title;
     private final Pattern command;
     private final Pattern firstLine;
+    private final Set<String> names;
     private final Map<String, Var> vars;
     private final List<Steps.Step> steps;
     private final JsonNode view;
 
-    private Recipe(String id, String title, Pattern command, Pattern firstLine, Map<String, Var> vars, List<Steps.Step> steps, JsonNode view) {
+    private Recipe(String id, String title, Pattern command, Pattern firstLine, Set<String> names, Map<String, Var> vars, List<Steps.Step> steps, JsonNode view) {
         this.id = id;
         this.title = title;
         this.command = command;
         this.firstLine = firstLine;
+        this.names = names;
         this.vars = vars;
         this.steps = steps;
         this.view = view;
@@ -63,9 +65,19 @@ final class Recipe {
             String title = Steps.text(r, "title", id, false);
             JsonNode match = r.get("match");
             if (match == null) throw new IllegalArgumentException("missing \"match\"");
-            Steps.known(match, "command", "firstLine");
+            Steps.known(match, "command", "firstLine", "as");
             Pattern command = Steps.pattern(Steps.text(match, "command", null, true));
             Pattern firstLine = match.has("firstLine") ? Steps.pattern(match.get("firstLine").asString()) : null;
+
+            // Names that /render <name> can use to ask for this recipe on any output, whatever command made it.
+            Set<String> names = new java.util.LinkedHashSet<>();
+            if (match.has("as")) {
+                if (!match.get("as").isArray()) throw new IllegalArgumentException("\"as\" must be a list of names");
+                for (JsonNode a : match.get("as")) {
+                    if (!a.isString() || !a.asString().matches("[a-z][a-z0-9]{0,15}")) throw new IllegalArgumentException("\"as\" names are lower case letters and digits");
+                    names.add(a.asString());
+                }
+            }
 
             Map<String, Var> vars = new LinkedHashMap<>();
             if (r.has("vars")) {
@@ -107,11 +119,16 @@ final class Recipe {
                 case "table" -> Steps.known(view, "type", "label", "value", "sortable");
                 default -> Steps.known(view, "type");
             }
-            return new Recipe(id, title, command, firstLine, vars, List.copyOf(steps), view);
+            return new Recipe(id, title, command, firstLine, Set.copyOf(names), vars, List.copyOf(steps), view);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("recipe \"" + id + "\": " + e.getMessage());
         }
     }
+
+    /** True if /render {@code name} asks for this recipe. */
+    boolean answersTo(String name) { return names.contains(name); }
+
+    Set<String> names() { return names; }
 
     boolean applies(String cmd, String output) {
         if (!command.matcher(cmd.strip()).find()) return false;
@@ -159,8 +176,13 @@ final class Recipe {
             ds.put("kind", "tree");
             ArrayNode roots = ds.putArray("roots");
             for (Data.Node n : tree.roots()) roots.add(node(n));
+        } else if (data instanceof Data.Doc doc) {
+            if (!type.equals("document")) throw new RecipeFailure("a document needs the document view");
+            ds.put("kind", "document");
+            ds.put("format", doc.format());
+            ds.set("blocks", doc.blocks());
         } else if (data instanceof Data.Table table) {
-            if (type.equals("tree")) throw new RecipeFailure("the tree view needs a tree");
+            if (type.equals("tree") || type.equals("document")) throw new RecipeFailure("the " + type + " view needs a " + (type.equals("tree") ? "tree" : "document"));
             ds.put("kind", "table");
             ArrayNode cols = ds.putArray("columns");
             for (Data.Col c : table.columns()) {
