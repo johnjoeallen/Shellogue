@@ -20,8 +20,13 @@ class DemoAdminController {
     private final DemoSandboxService demo;
     private final SshConnector connector;
     private final AppUserRepository users;
+    private final String target;
 
-    DemoAdminController(DemoSandboxService demo, SshConnector connector, AppUserRepository users) {
+    DemoAdminController(DemoSandboxService demo, SshConnector connector, AppUserRepository users,
+                        @org.springframework.beans.factory.annotation.Value("${shellogue.demo.control-user}") String user,
+                        @org.springframework.beans.factory.annotation.Value("${shellogue.demo.sandbox-host}") String host,
+                        @org.springframework.beans.factory.annotation.Value("${shellogue.demo.control-port}") int port) {
+        this.target = user + "@" + host + ":" + port;
         this.demo = demo;
         this.connector = connector;
         this.users = users;
@@ -47,6 +52,9 @@ class DemoAdminController {
         m.addAttribute("controlKey", connector.controlPublicKey());
         m.addAttribute("images", demo.images());
         m.addAttribute("sandboxes", demo.overview());
+        m.addAttribute("waiting", demo.waiting());
+        m.addAttribute("problem", demo.connectionProblem());
+        m.addAttribute("target", target);
         m.addAttribute("error", error);
         return "demo";
     }

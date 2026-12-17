@@ -9,8 +9,10 @@
 #   demo-vm/vm.sh status | stop | ssh [args] | destroy
 #
 # The guest reaches nothing: user-mode networking with restrict=yes drops every outbound connection. The host reaches
-# the guest only on 127.0.0.1 (SSH on 2200, sandboxes on 22000-22039), which is where Shellogue connects in
-# development. Shellogue's egress policy blocks loopback by default, so run it with SHELLOGUE_ALLOW_LOOPBACK=true.
+# the guest on 127.0.0.1 (SSH on 2200, sandboxes on 22000-22039), which is where a Shellogue on this machine connects.
+# To let a Shellogue on ANOTHER machine use it, also listen on this machine's LAN address:
+#   SHELLOGUE_VM_BIND=10.0.0.160 demo-vm/vm.sh start
+# and allow only that Shellogue to reach those ports (see docs/running-a-demo.md); the guest itself still reaches nothing. Shellogue's egress policy blocks loopback by default, so run it with SHELLOGUE_ALLOW_LOOPBACK=true.
 # On a server, use a bridge instead (see docs/running-a-demo.md).
 set -euo pipefail
 
@@ -24,6 +26,7 @@ SSH_PORT=2200
 PORT_MIN=22000
 PORT_MAX=22039
 GUEST_IP=10.0.2.15   # the fixed address QEMU's user-mode network gives the guest
+BIND="${SHELLOGUE_VM_BIND:-}"   # optional extra address (this machine's LAN address) the forwarded ports also listen on
 
 die() { echo "error: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "$1 is not installed"; }
@@ -38,9 +41,12 @@ vm_ssh() { ssh $(ssh_opts) sandbox@127.0.0.1 "$@"; }
 running() { [ -f "$STATE/qemu.pid" ] && kill -0 "$(cat "$STATE/qemu.pid")" 2>/dev/null; }
 
 forwards() {
-    printf 'hostfwd=tcp:127.0.0.1:%s-:22' "$SSH_PORT"
-    local p
-    for ((p = PORT_MIN; p <= PORT_MAX; p++)); do printf ',hostfwd=tcp:127.0.0.1:%s-%s:%s' "$p" "$GUEST_IP" "$p"; done
+    local addr p
+    for addr in 127.0.0.1 ${BIND:+"$BIND"}; do
+        [ "$addr" = 127.0.0.1 ] || printf ','
+        printf 'hostfwd=tcp:%s:%s-:22' "$addr" "$SSH_PORT"
+        for ((p = PORT_MIN; p <= PORT_MAX; p++)); do printf ',hostfwd=tcp:%s:%s-%s:%s' "$addr" "$p" "$GUEST_IP" "$p"; done
+    done
 }
 
 qemu_common() {
@@ -97,7 +103,10 @@ cmd_stop() {
 }
 
 cmd_status() {
-    if running; then echo "running (pid $(cat "$STATE/qemu.pid")); ssh: $0 ssh; control host: 127.0.0.1:$SSH_PORT; sandboxes: 127.0.0.1:$PORT_MIN-$PORT_MAX"; else echo "stopped"; fi
+    if running; then
+        echo "running (pid $(cat "$STATE/qemu.pid")); ssh: $0 ssh; control host: 127.0.0.1:$SSH_PORT; sandboxes: 127.0.0.1:$PORT_MIN-$PORT_MAX"
+        ss -ltn 2>/dev/null | awk -v p=":$SSH_PORT" '$4 ~ p"$" && $4 !~ /^127\./ {print "also listening on " $4 " (for a Shellogue on another machine)"}'
+    else echo "stopped"; fi
 }
 
 cmd_load_images() {

@@ -182,7 +182,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Restrict browser commands to the safe list (optional, global; every command is audited either way) | `SHELLOGUE_RESTRICT_COMMANDS` | `false` |
 | Enable demo sandboxes (see [Running a demo](docs/running-a-demo.md)) | `SHELLOGUE_DEMO_ENABLED` | `false` |
 | Let anyone request a demo by email (needs SMTP and the demo sandboxes) | `SHELLOGUE_DEMO_SIGNUP` | `false` |
-| How long a self-service demo account lasts, and how many may exist at once | `SHELLOGUE_DEMO_ACCOUNT_HOURS`, `SHELLOGUE_DEMO_MAX_ACCOUNTS` | `24`, `50` |
+| How long a self-service demo account lasts, and an optional cap on how many may exist at once (0 means no cap: the limit is the 20 machines, and people wait for one) | `SHELLOGUE_DEMO_ACCOUNT_HOURS`, `SHELLOGUE_DEMO_MAX_ACCOUNTS` | `24`, `0` |
 | Demo request limits: per address per hour, and emails sent per day overall | `SHELLOGUE_DEMO_MAX_REQUESTS_PER_IP`, `SHELLOGUE_DEMO_MAX_MAILS_PER_DAY` | `5`, `200` |
 | Sandbox VM address and control SSH port and user | `SHELLOGUE_DEMO_HOST`, `SHELLOGUE_DEMO_CONTROL_PORT`, `SHELLOGUE_DEMO_CONTROL_USER` | `127.0.0.1`, `2200`, `sandbox` |
 | The sandbox VM's SSH host key, pinned (print it with `demo-vm/vm.sh host-key`) | `SHELLOGUE_DEMO_CONTROL_HOST_KEY` | none (required when enabled) |

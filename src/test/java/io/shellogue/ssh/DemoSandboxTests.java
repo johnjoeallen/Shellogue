@@ -233,4 +233,84 @@ class DemoSandboxTests {
         control.script = c -> { throw new SshFailure(SshFailure.Kind.UNREACHABLE, "down"); };
         demo.reapIdle();
     }
+
+    // ---- more people than machines: they wait their turn and are connected as machines free up ----
+
+    private AppUser newDemoUser() {
+        String n = UUID.randomUUID().toString().substring(0, 8);
+        return accounts.createUser("q-" + n, "q-" + n + "@example.com", false, true).user();
+    }
+
+    private static SandboxControl.Result full() {
+        return new SandboxControl.Result(3, "", "error: Sandbox capacity reached. Please try again in a few minutes.\n");
+    }
+
+    @Test
+    void whenEveryMachineIsInUsePeopleQueueInOrderAndAreConnectedAsMachinesFree() {
+        AppUser first = newDemoUser(), second = newDemoUser(), third = newDemoUser();
+        control.script = c -> c.startsWith("create ") ? full() : created(c);
+
+        assertThat(demo.start(first, "debian13")).isEqualTo(new DemoSandboxService.Waiting(1));
+        assertThat(demo.start(second, "debian13")).isEqualTo(new DemoSandboxService.Waiting(2));
+        assertThat(demo.start(third, "debian13")).isEqualTo(new DemoSandboxService.Waiting(3));
+        // Only the front of the queue tries for a machine: the others cause no work on the VM.
+        long creates = control.starting("create").stream().filter(c -> c.contains(second.id().toString()) || c.contains(third.id().toString())).count();
+        assertThat(creates).isZero();
+
+        // Keeping asking changes nothing while full.
+        assertThat(demo.start(second, "debian13")).isEqualTo(new DemoSandboxService.Waiting(2));
+
+        // One machine frees up: the person at the front gets it, not whoever asks first.
+        control.script = DemoSandboxTests::created;
+        assertThat(demo.start(third, "debian13")).as("not their turn").isEqualTo(new DemoSandboxService.Waiting(3));
+        assertThat(demo.start(first, "debian13")).isInstanceOf(DemoSandboxService.Ready.class);
+        assertThat(demo.start(second, "debian13")).isInstanceOf(DemoSandboxService.Ready.class);
+        assertThat(demo.start(third, "debian13")).isInstanceOf(DemoSandboxService.Ready.class);
+        assertThat(demo.waiting()).isZero();
+    }
+
+    @Test
+    void stillFullWhenYourTurnComesKeepsYouAtTheFront() {
+        AppUser a = newDemoUser(), b = newDemoUser();
+        control.script = c -> c.startsWith("create ") ? full() : created(c);
+        demo.start(a, "debian13");
+        demo.start(b, "debian13");
+        assertThat(demo.start(a, "debian13")).as("tried again, still full").isEqualTo(new DemoSandboxService.Waiting(1));
+        assertThat(demo.start(b, "debian13")).isEqualTo(new DemoSandboxService.Waiting(2));
+        demo.cancelWaiting(a);
+        demo.cancelWaiting(b);
+        assertThat(demo.waiting()).isZero();
+    }
+
+    @Test
+    void cancellingLeavesTheQueueAndTheNextPersonMovesUp() {
+        AppUser a = newDemoUser(), b = newDemoUser();
+        control.script = c -> c.startsWith("create ") ? full() : created(c);
+        demo.start(a, "debian13");
+        demo.start(b, "debian13");
+        demo.cancelWaiting(a);
+        control.script = DemoSandboxTests::created;
+        assertThat(demo.start(b, "debian13")).isInstanceOf(DemoSandboxService.Ready.class);
+    }
+
+    @Test
+    void someoneWithAMachineAlreadyIsNotMadeToQueueForIt() {
+        AppUser owner = newDemoUser(), waiter = newDemoUser();
+        demo.start(owner, "debian13"); // has a machine and a host record
+        control.script = c -> c.startsWith("create " + waiter.id()) ? full() : created(c);
+        assertThat(demo.start(waiter, "debian13")).isEqualTo(new DemoSandboxService.Waiting(1));
+        // The owner comes back while somebody waits: their running machine is reused without waiting.
+        assertThat(demo.start(owner, "debian13")).isInstanceOf(DemoSandboxService.Ready.class);
+        demo.cancelWaiting(waiter);
+    }
+
+    @Test
+    void theAdministratorIsToldWhyTheVmCannotBeUsed() {
+        assertThat(demo.connectionProblem()).isNull();
+        control.script = c -> { throw new SshFailure(SshFailure.Kind.REFUSED, "Connection refused by sandbox-control."); };
+        assertThat(demo.connectionProblem()).isEqualTo("Connection refused by sandbox-control.");
+        control.script = c -> new SandboxControl.Result(2, "", "error: unknown command\n");
+        assertThat(demo.connectionProblem()).contains("unknown command");
+        control.script = DemoSandboxTests::created;
+    }
 }

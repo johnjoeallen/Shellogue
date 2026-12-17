@@ -166,5 +166,10 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 .history-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .history-row code { color: #9ec2ff; overflow-wrap: anywhere; }
 .history-out { margin: 4px 0 8px 26px; padding-left: 10px; border-left: 2px solid var(--border, #2a3446); }
-.history-out button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #9ec2ff; cursor: pointer; text-decoration: underline; font: inherit; }
+.history-out button.link,
+button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #9ec2ff; cursor: pointer; text-decoration: underline; font: inherit; }
 .bar-arrow-spacer { display: inline-block; width: 20px; flex: none; }
+
+/* notices inside the app (the standalone pages have their own copy in pages.css) */
+.alert { border-radius: 8px; padding: 9px 12px; margin: 12px 0; background: var(--panel-2); }
+.alert.warn { border: 1px solid #6b5a2f; color: #e5b55d; }

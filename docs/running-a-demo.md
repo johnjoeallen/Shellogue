@@ -72,9 +72,17 @@ Set `SHELLOGUE_DEMO_SIGNUP=true` (it needs the sandboxes above and working SMTP)
 3. The account ends 24 hours after activation. It stops working at that moment, and within a minute the sweeper closes its
    shells, destroys its sandboxes and deletes the account. The address can then ask for a new demo.
 
+**As many demo accounts as you like, 20 machines at a time.** Accounts cost almost nothing; the limit is the sandbox cap on
+the VM (20 by default). A new demo user is started on a machine straight away. If all are in use they see "We are at
+capacity. Please wait: we will connect you as soon as a machine is free" and their place in the queue, and are connected
+automatically when it is their turn. The queue is first come first served; only the person at the front tries for a
+machine, and anyone who closes the tab drops out after 30 seconds so they never hold up the rest. Machines come free as
+idle sandboxes are removed (30 minutes by default). `/admin/demo` shows how many are waiting. The queue is kept in
+memory, so it assumes one Shellogue instance and is emptied by a restart (people simply ask again).
+
 The limits that keep a public form safe: one live demo per address (asking again sends a sign-in link to it, not a second
 account), an address that belongs to a real account never gets mail or a demo, 3 requests per address per hour, 5 per IP
-per hour, a daily cap on mail sent overall, and a cap on live demo accounts (the page says when it is full). Everything is
+per hour, a daily cap on mail sent overall, and an optional cap on live demo accounts (off by default). Everything is
 in the audit log (`demo.request.*`, `demo.activate`, `demo.expire`). The sandbox cap and the idle reaper still apply, so
 a demo user cannot hold more than a few machines or keep one idle.
 
@@ -86,6 +94,55 @@ a demo user cannot hold more than a few machines or keep one idle.
 3. Add `key:Label` to `SHELLOGUE_DEMO_IMAGES`.
 
 The Containerfile works for any Debian-family base with `openssh-server`, `sudo` and `useradd`.
+
+## Shellogue on another machine (the PR preview on spitfire, the VM on tornado)
+
+The VM listens only on this machine's loopback by default. To let a Shellogue elsewhere use it, also listen on this
+machine's LAN address and let only that Shellogue in:
+
+1. Restart the VM listening on the LAN address (the disk and images are kept):
+
+   ```
+   demo-vm/vm.sh stop
+   SHELLOGUE_VM_BIND=10.0.0.160 demo-vm/vm.sh start     # tornado's address
+   demo-vm/vm.sh status                                  # shows "also listening on 10.0.0.160:2200"
+   ```
+
+2. Allow only spitfire (10.0.0.138) to reach the forwarded ports. The VM's own SSH and the sandboxes' sshd are key-only,
+   but there is no reason for anything else on the LAN to reach them. Put the rule in a drop-in so it survives a reboot:
+
+   ```
+   # /etc/nftables.d/shellogue-vm.nft
+   table inet shellogue_vm
+   delete table inet shellogue_vm
+   table inet shellogue_vm {
+       chain input {
+           type filter hook input priority 0; policy accept;
+           iifname != "lo" ip saddr != 10.0.0.138 ip daddr 10.0.0.160 tcp dport { 2200, 22000-22039 } drop
+       }
+   }
+   ```
+
+   Debian's stock `/etc/nftables.conf` does not read that directory, so add `include "/etc/nftables.d/*.nft"` as its last
+   line, then `sudo nft -c -f /etc/nftables.conf` (check only) and `sudo systemctl enable --now nftables`. That file
+   starts with `flush ruleset`: restarting nftables after boot also removes Docker's rules, so restart Docker afterwards
+   (or load just the drop-in with `sudo nft -f /etc/nftables.d/shellogue-vm.nft`). Check with
+   `sudo nft list table inet shellogue_vm`; from any machine other than spitfire, `nc -vz 10.0.0.160 2200` should time out.
+
+3. Point the deployment at it. `SHELLOGUE_DEMO_HOST` and `SHELLOGUE_DEMO_CONTROL_HOST_KEY` (a public key, not a secret) are
+   in `.env`; the host key changes if the VM disk is rebuilt, so re-copy it from `demo-vm/vm.sh host-key` then.
+
+4. Once the deployment is up, open `/admin/demo` on it. It shows the deployment's own control key and whether the VM can be
+   reached. Install the key on the VM, from this machine:
+
+   ```
+   demo-vm/vm.sh authorize-control 'ssh-ed25519 AAAA…'
+   ```
+
+   Each deployment (a PR preview, the release) generates its own control key, so each needs this once.
+
+Sandboxes are published on the same LAN address (ports 22000 to 22039), and Shellogue on spitfire opens its shells to
+them there. The guest still has no route to anything: the forwards only carry connections in.
 
 ## On a server
 

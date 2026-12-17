@@ -96,6 +96,7 @@ public class DemoSandboxService implements SandboxEnsurer {
             String publicKey = connector.publicKeyFor(host, user.id());
             String encoded = Base64.getEncoder().encodeToString(publicKey.getBytes(StandardCharsets.UTF_8));
             SandboxControl.Result r = control.run("create " + user.id() + " " + imageKey + " " + encoded);
+            if (r.exit() == 3) throw new CapacityReached(friendly(r)); // every machine is in use
             if (!r.ok()) throw new SandboxUnavailable(friendly(r));
             int port = Integer.parseInt(match(PORT, r.out(), "no port"));
             String key = match(HOST_KEY, r.out(), "no host key");
@@ -134,6 +135,46 @@ public class DemoSandboxService implements SandboxEnsurer {
         }
     }
 
+    /** What a request for a sandbox came to: a machine now, or a place in the queue. */
+    public sealed interface Start permits Ready, Waiting { }
+    public record Ready(Host host) implements Start { }
+    public record Waiting(int position) implements Start { }
+
+    private final DemoQueue queue = new DemoQueue();
+
+    /**
+     * A machine now if one is free, otherwise a place in the queue. Anyone waiting asks again every few seconds and is
+     * connected as soon as they reach the front and a machine is free. A person whose sandbox is already running
+     * is not made to wait behind others for it.
+     */
+    public Start start(AppUser user, String imageKey) {
+        Instant now = Instant.now();
+        boolean queued = queue.contains(user.id(), now);
+        boolean turn = queued ? queue.position(user.id(), now) == 1
+                : queue.isEmpty(now) || existing(user.id(), imageKey).isPresent();
+        if (turn) {
+            try {
+                Host host = provision(user, imageKey);
+                queue.leave(user.id());
+                return new Ready(host);
+            } catch (CapacityReached e) {
+                // still full: take (or keep) a place
+            }
+        }
+        return new Waiting(queue.touch(user.id(), now));
+    }
+
+    /** Gives up a place in the queue. */
+    public void cancelWaiting(AppUser user) { queue.leave(user.id()); }
+
+    public int waiting() { return queue.size(Instant.now()); }
+
+    /** A fresh sandbox: the old container is thrown away, then the usual queue applies. */
+    public Start restart(AppUser user, String imageKey) {
+        destroy(user, imageKey);
+        return start(user, imageKey);
+    }
+
     public Host reset(AppUser user, String imageKey) {
         destroy(user, imageKey);
         return provision(user, imageKey);
@@ -146,6 +187,9 @@ public class DemoSandboxService implements SandboxEnsurer {
         AppUser user = users.findById(userId).orElseThrow(() -> new SshFailure(SshFailure.Kind.NO_ACCESS, "Your account is not available."));
         try {
             provision(user, s.id().imageKey());
+        } catch (CapacityReached e) {
+            throw new SshFailure(SshFailure.Kind.UNREACHABLE,
+                    "We are at capacity. Choose your demo machine in the sidebar to wait for a free one: you will be connected as soon as one is.", e);
         } catch (SandboxUnavailable e) {
             throw new SshFailure(SshFailure.Kind.UNREACHABLE, e.getMessage(), e);
         } catch (IllegalArgumentException e) {
@@ -182,6 +226,18 @@ public class DemoSandboxService implements SandboxEnsurer {
         }
     }
 
+    /** Null if the sandbox VM answers; otherwise why it does not (for the administrator, not for visitors). */
+    public String connectionProblem() {
+        try {
+            SandboxControl.Result r = control.run("list");
+            return r.ok() ? null : "The sandbox VM refused the command: " + friendly(r);
+        } catch (SshFailure e) {
+            return e.getMessage();
+        } catch (RuntimeException e) {
+            return e.toString();
+        }
+    }
+
     /** A summary for the administrator page. */
     public List<Map<String, String>> overview() {
         List<Map<String, String>> rows = new ArrayList<>();
@@ -212,6 +268,11 @@ public class DemoSandboxService implements SandboxEnsurer {
         if (e.startsWith("error: ")) e = e.substring(7);
         if (e.isEmpty()) e = "The sandbox machine could not do that.";
         return e.length() > 200 ? e.substring(0, 200) : e;
+    }
+
+    /** Every machine is in use right now. */
+    public static class CapacityReached extends SandboxUnavailable {
+        public CapacityReached(String message) { super(message); }
     }
 
     /** The wrapper refused or failed; the message is fit to show the visitor. */

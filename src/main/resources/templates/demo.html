@@ -17,6 +17,15 @@
     <p><a th:href="@{/}">Back to Shellogue</a> · <a th:href="@{/admin/hosts}">Hosts</a> · <a th:href="@{/admin/users}">Users</a> · <a th:href="@{/admin/audit}">Audit log</a></p>
     <div class="alert error" th:if="${error != null}" th:text="${error}">error</div>
 
+    <h2>Sandbox VM</h2>
+    <div class="alert ok" th:if="${problem == null}">Connected to <code th:text="${target}">sandbox@127.0.0.1:2200</code>.</div>
+    <div class="alert error" th:if="${problem != null}">
+      Cannot use the sandbox VM at <code th:text="${target}">sandbox@127.0.0.1:2200</code>: <span th:text="${problem}">reason</span><br>
+      Visitors are told machines are not available. Check that the VM is running and reachable from this server,
+      that <code>SHELLOGUE_DEMO_HOST</code>, <code>SHELLOGUE_DEMO_CONTROL_PORT</code> and <code>SHELLOGUE_DEMO_CONTROL_HOST_KEY</code>
+      are set, and that the control key below is installed.
+    </div>
+
     <h2>Control key</h2>
     <p>Shellogue reaches the sandbox VM with this key, and the VM lets it run exactly one command (<code>shellogue-sandbox</code>), nothing else. Install it with:</p>
     <pre><code th:text="${'demo-vm/vm.sh authorize-control ''' + controlKey + ''''}">demo-vm/vm.sh authorize-control 'ssh-ed25519 AAAA…'</code></pre>
@@ -25,6 +34,7 @@
     <ul><li th:each="i : ${images}"><code th:text="${i.key()}">debian13</code> · <span th:text="${i.label()}">Debian 13</span></li></ul>
 
     <h2>Sandboxes</h2>
+    <p>Waiting for a free machine: <strong th:text="${waiting}">0</strong></p>
     <p th:if="${sandboxes.isEmpty()}">Nobody has started a sandbox yet. Sandboxes are created when a demo user clicks a demo machine, and removed after they sit idle.</p>
     <table th:unless="${sandboxes.isEmpty()}">
       <thead><tr><th>User</th><th>Image</th><th>Host</th><th>Last used</th><th></th></tr></thead>

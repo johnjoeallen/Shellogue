@@ -202,14 +202,17 @@ class DemoSignupTests {
 
     @Test
     void nothingIsSentWhenDemosAreFull() throws Exception {
+        activate(email); // one live demo account already exists
+        String another = "another-" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
         Object before = ReflectionTestUtils.getField(signup, "maxAccounts");
-        ReflectionTestUtils.setField(signup, "maxAccounts", 0);
+        assertThat(signup.full()).as("no cap by default: as many demo accounts as you like").isFalse();
+        ReflectionTestUtils.setField(signup, "maxAccounts", 1);
         try {
             assertThat(signup.full()).isTrue();
             mvc.perform(get("/demo")).andExpect(content().string(org.hamcrest.Matchers.containsString("All the demo machines are in use")));
-            ask(email);
+            ask(another);
             Thread.sleep(400);
-            assertThat(mailer.to(email)).isEmpty();
+            assertThat(mailer.to(another)).isEmpty();
         } finally {
             ReflectionTestUtils.setField(signup, "maxAccounts", before);
         }

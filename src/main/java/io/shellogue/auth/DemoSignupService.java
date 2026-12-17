@@ -62,7 +62,7 @@ public class DemoSignupService {
                       AuditService audit,
                       @Value("${shellogue.mail.link-minutes:15}") int linkMinutes,
                       @Value("${shellogue.demo.account-hours:24}") int accountHours,
-                      @Value("${shellogue.demo.max-accounts:50}") int maxAccounts,
+                      @Value("${shellogue.demo.max-accounts:0}") int maxAccounts,
                       @Value("${shellogue.demo.max-requests-per-ip:5}") int maxPerAddress,
                       @Value("${shellogue.demo.max-mails-per-day:200}") int maxMailsPerDay) {
         this.jdbc = jdbc;
@@ -82,8 +82,11 @@ public class DemoSignupService {
     public long accountHours() { return accountLife.toHours(); }
     public boolean mailEnabled() { return mailer.enabled(); }
 
-    /** True when no more demo accounts can be given out right now. Safe to show: it says nothing about any person. */
-    public boolean full() { return users.countByDemoTrueAndExpiresAtAfter(Instant.now()) >= maxAccounts; }
+    /**
+     * True when a configured cap on live demo accounts has been reached. By default there is no cap: accounts are cheap,
+     * and the real limit is the number of machines (people wait for one). Safe to show: it says nothing about any person.
+     */
+    public boolean full() { return maxAccounts > 0 && users.countByDemoTrueAndExpiresAtAfter(Instant.now()) >= maxAccounts; }
 
     /** Handles a request. Never reveals anything about the address. */
     public void request(String email, String baseUrl, String ip) {
