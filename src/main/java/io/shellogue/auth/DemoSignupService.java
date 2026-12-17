@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
  * <ul>
  *   <li>The answer to a request is always the same, so the form cannot be used to find out who has an account.</li>
  *   <li>An address that belongs to a real account is never touched, and gets no mail.</li>
- *   <li>An address with a live demo gets a sign-in link for it instead of a second account.</li>
+ *   <li>An address with a live demo gets a fresh link back into it (good until the demo ends) instead of a second account.</li>
  *   <li>Requests are limited per address, per email address, per day overall, and by how many demo accounts exist.</li>
  *   <li>Opening a link only checks it; a button press uses it, so mail scanners that fetch links do not start a demo.</li>
  *   <li>The link lasts as long as the demo: the first press creates the account, later presses sign in to that same
@@ -102,8 +102,13 @@ public class DemoSignupService {
         Optional<AppUser> existing = users.findByEmailIgnoreCase(mail);
         if (existing.isPresent()) {
             AppUser u = existing.get();
-            if (u.demo() && u.enabled()) {
-                // They already have a live demo: send them back into it rather than making a second one.
+            if (u.demo() && u.enabled() && u.expiresAt() != null) {
+                // They already have a live demo: send a fresh link back into it rather than making a second one.
+                if (!perDay.tryAcquire("all")) { audit.recordQuietly(who, "demo.request.refused", "", "daily email limit reached", ip); return; }
+                sendLinkBackInto(u, mail, baseUrl);
+                audit.recordQuietly(u.username(), "demo.request.existing", "", "sent a new link into the running demo", ip);
+            } else if (u.demo() && u.enabled()) {
+                // A demo account an administrator made (no end date, has a password): the ordinary sign-in link.
                 links.request(mail, LoginLinkService.Purpose.LOGIN, baseUrl, ip);
                 audit.recordQuietly(u.username(), "demo.request.existing", "", "sent a sign-in link", ip);
             } else {
@@ -129,6 +134,24 @@ public class DemoSignupService {
         mailQueue.submit(() -> {
             try {
                 mailer.send(mail, "Your Shellogue demo", body);
+            } catch (RuntimeException e) {
+                log.warn("could not send the demo email: {}", e.toString());
+            }
+        });
+    }
+
+    /** A new link into a demo that is already running. It works until that demo ends, like the first one. */
+    private void sendLinkBackInto(AppUser demo, String mail, String baseUrl) {
+        String token = newToken();
+        jdbc.update("insert into demo_request (id, email, token_hash, expires_at, used_at, user_id) values (?,?,?,?, now(), ?)",
+                UUID.randomUUID(), mail, hash(token), java.sql.Timestamp.from(demo.expiresAt()), demo.id());
+        String body = "Someone asked for a link back into the Shellogue demo started with this email address. Open it to go back:\n\n"
+                + baseUrl + "/demo/activate?token=" + token + "\n\n"
+                + "It keeps working until your demo ends (" + demo.expiresAt() + "), after which the machine and everything on it is deleted. "
+                + "If this wasn't you, ignore this email.\n";
+        mailQueue.submit(() -> {
+            try {
+                mailer.send(mail, "Back to your Shellogue demo", body);
             } catch (RuntimeException e) {
                 log.warn("could not send the demo email: {}", e.toString());
             }

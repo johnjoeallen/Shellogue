@@ -25,10 +25,13 @@ public class PasswordLinkController {
     private final PasswordEncoder encoder;
     private final LoginThrottle throttle;
     private final AuditService audit;
+    private final org.springframework.beans.factory.ObjectProvider<DemoSignupService> demos;
     private final HttpSessionSecurityContextRepository contexts = new HttpSessionSecurityContextRepository();
 
     public PasswordLinkController(LoginLinkService links, AppUserRepository users, ShelloguUserDetailsService details,
-                                  PasswordEncoder encoder, LoginThrottle throttle, AuditService audit) {
+                                  PasswordEncoder encoder, LoginThrottle throttle, AuditService audit,
+                                  org.springframework.beans.factory.ObjectProvider<DemoSignupService> demos) {
+        this.demos = demos;
         this.links = links;
         this.users = users;
         this.details = details;
@@ -47,6 +50,15 @@ public class PasswordLinkController {
     /** The same answer every time, whatever the account. */
     @PostMapping("/forgot")
     String request(@RequestParam(defaultValue = "") String identifier, @RequestParam(defaultValue = "reset") String kind, HttpServletRequest req) {
+        // A running self-service demo has no password to reset: whichever they asked for, they get a link back into the demo
+        // (which lasts as long as it does and offers a resend when it runs out) rather than a short sign-in link.
+        DemoSignupService demo = demos.getIfAvailable();
+        String who = identifier.strip();
+        AppUser target = who.isEmpty() ? null : users.findByEmailIgnoreCase(who).or(() -> users.findByUsernameIgnoreCase(who)).orElse(null);
+        if (demo != null && target != null && target.demo() && target.enabled() && target.expiresAt() != null) {
+            demo.request(target.email(), links.baseUrl(req), ClientIp.of(req));
+            return "redirect:/forgot?sent";
+        }
         var purpose = "login".equals(kind) ? LoginLinkService.Purpose.LOGIN : LoginLinkService.Purpose.RESET;
         links.request(identifier, purpose, links.baseUrl(req), ClientIp.of(req));
         return "redirect:/forgot?sent";

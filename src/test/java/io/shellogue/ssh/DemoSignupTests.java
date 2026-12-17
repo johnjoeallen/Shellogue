@@ -217,12 +217,35 @@ class DemoSignupTests {
     }
 
     @Test
-    void anAddressWithALiveDemoGetsASignInLinkNotASecondAccount() throws Exception {
-        activate(email);
+    void anAddressWithALiveDemoGetsAFreshLinkIntoItThatLastsAsLongAsTheDemo() throws Exception {
+        AppUser u = activate(email);
         ask(email);
         Sent again = mailTo(email, 2);
-        assertThat(again.body()).contains("/login/link?token=").doesNotContain("/demo/activate");
+        assertThat(again.body()).contains("/demo/activate?token=").doesNotContain("/login/link");
         assertThat(users.findAll().stream().filter(x -> email.equalsIgnoreCase(x.email())).count()).isEqualTo(1);
+        String token = tokenIn(again, "/demo/activate");
+        Instant linkEnds = jdbc.queryForObject("select expires_at from demo_request where lower(email) = lower(?) and user_id is not null order by created_at desc limit 1",
+                java.sql.Timestamp.class, email).toInstant();
+        assertThat(linkEnds).isEqualTo(users.findByEmailIgnoreCase(email).orElseThrow().expiresAt()).isAfter(Instant.now().plus(Duration.ofHours(23)));
+
+        // It signs back in, any number of times, to the same account.
+        for (int i = 0; i < 2; i++) {
+            var r = mvc.perform(post("/demo/activate").param("token", token).with(csrf())).andExpect(redirectedUrl("/")).andReturn();
+            assertThat(r.getRequest().getSession(false)).isNotNull();
+        }
+        assertThat(users.findByEmailIgnoreCase(email).orElseThrow().id()).isEqualTo(u.id());
+
+        // The forgot-password page, asked by name, does the same instead of sending a short sign-in link (a third request
+        // for this address within the hour: the limit is three).
+        mvc.perform(post("/forgot").param("identifier", u.username()).param("kind", "login").with(csrf())).andExpect(redirectedUrl("/forgot?sent"));
+        Sent s = mailTo(email, 3);
+        assertThat(s.body()).contains("/demo/activate?token=").doesNotContain("/login/link").doesNotContain("/password/reset");
+
+        // When the demo has ended the link says so and offers another, rather than sending anyone to forgot-password.
+        jdbc.update("update app_user set expires_at = now() - interval '1 minute' where id = ?", u.id());
+        mvc.perform(get("/demo/activate").param("token", token)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Send me a new link")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/forgot"))));
     }
 
     @Test
