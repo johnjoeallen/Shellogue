@@ -346,8 +346,7 @@ final class Steps {
      * A table of paths and sizes to a tree, for {@code du}: a row whose path lies inside another row's path becomes that
      * row's child, however the rows were ordered. A path whose directory is not listed (the output of
      * {@code du -sh a b}, or {@code du -d2} piped through {@code sort}) starts a tree of its own. Children are shown
-     * largest first, each with a {@code share}: its size next to its parent's, or, for a top-level path, next to the
-     * largest top-level path. A final {@code total} row (from {@code du -c}) is the sum, not a path, and is left out.
+     * largest first, each with a {@code share}: its size next to the largest path in the output (which is 100%). A final {@code total} row (from {@code du -c}) is the sum, not a path, and is left out.
      */
     private record PathTreeStep(String path, String size) implements Step {
         static PathTreeStep parse(JsonNode b) {
@@ -391,8 +390,9 @@ final class Steps {
             run.guard().check();
             if (depth > MAX_DEPTH || ++count[0] > MAX_NODES) throw new RecipeFailure("the tree is too large");
             List<Data.Node> kids = new ArrayList<>();
-            for (Entry k : sorted(e.kids)) kids.add(node(k, k.path.substring(e.path.length()).replaceFirst("^/", ""), e.bytes, depth + 1, count, run));
-            return new Data.Node(label, bytes(e.bytes), kids, scale <= 0 ? 0.0 : Math.min(1.0, e.bytes / scale));
+            for (Entry k : sorted(e.kids)) kids.add(node(k, k.path.substring(e.path.length()).replaceFirst("^/", ""), scale, depth + 1, count, run));
+            double share = scale <= 0 ? 0.0 : Math.min(1.0, e.bytes / scale);
+            return new Data.Node(label, bytes(e.bytes) + " \u00b7 " + Math.round(share * 100) + "%", kids, share);
         }
 
         private static List<Entry> sorted(List<Entry> l) {

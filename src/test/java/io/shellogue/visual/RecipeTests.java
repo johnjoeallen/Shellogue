@@ -131,20 +131,20 @@ class RecipeTests {
         JsonNode root = ds.get("roots").get(0);
         assertThat(ds.get("roots").size()).isEqualTo(1);
         assertThat(root.get("label").asString()).isEqualTo(".");
-        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB");
+        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB · 100%");
         assertThat(root.get("share").asDouble()).isEqualTo(1.0);
         JsonNode src = root.get("children").get(0);
         assertThat(src.get("label").asString()).isEqualTo("src");
         assertThat(root.get("children").get(1).get("label").asString()).isEqualTo("docs");
         assertThat(src.get("children").get(0).get("label").asString()).as("a path with a space stays whole").isEqualTo("a dir");
-        assertThat(src.get("children").get(0).get("share").asDouble()).isCloseTo(0.75, org.assertj.core.data.Offset.offset(0.001));
+        assertThat(src.get("children").get(0).get("share").asDouble()).as("next to the largest path, not its parent").isCloseTo(1.5 / 2.1, org.assertj.core.data.Offset.offset(0.001));
     }
 
     @Test
     void duWithoutHReadsKibibyteBlocksAndMFlagMebibytes() {
-        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB");
-        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB");
-        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B");
+        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB · 100%");
+        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB · 100%");
+        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B · 100%");
     }
 
     @Test
