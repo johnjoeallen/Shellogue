@@ -18,7 +18,7 @@ class AiServiceTests {
         return new AiService(null, null, new AiProvider() {
             public String endpoint() { return "example.test"; }
             public String model() { return "m"; }
-            public String complete(List<Message> m) { return "ok"; }
+            public String stream(List<Message> m, java.util.function.Consumer<String> out) { out.accept("ok"); return "ok"; }
         }, maxContext, 6, 6144, 2000, 50, new RateLimiter(100, Duration.ofHours(1)), 4);
     }
 
@@ -78,7 +78,7 @@ class AiServiceTests {
 
     @Test
     void withoutAKeyThereIsNoAssistantAndAskingSaysSo() {
-        AiService off = new AiService(null, null, "", "https://api.deepseek.com", "deepseek-chat", Duration.ofSeconds(5), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4);
+        AiService off = new AiService(null, null, "", "https://ai.example.com/v1", "test-model", Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4);
         assertThat(off.enabled()).isFalse();
         assertThat(off.endpoint()).isNull();
         assertThatThrownBy(() -> off.ask("someone", true, "h", "why?", List.of(), List.of()))
@@ -122,5 +122,14 @@ class AiServiceTests {
     void emptyQuestionsOrAnswersAreSkipped() {
         AiService s = service(8192);
         assertThat(s.earlierExchanges(List.of(new AiService.Exchange("", "a"), new AiService.Exchange("q", " "), new AiService.Exchange("q", "a")))).hasSize(1);
+    }
+
+    @Test
+    void aKeyAloneIsNotEnoughTheServicesAddressAndModelAreNeededToo() {
+        for (String[] set : new String[][] {{"k", "", "m"}, {"k", "https://ai.example.com/v1", ""}, {"k", "  ", "  "}, {"", "https://ai.example.com/v1", "m"}}) {
+            AiService s = new AiService(null, null, set[0], set[1], set[2], Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4);
+            assertThat(s.enabled()).as(String.join("|", set)).isFalse();
+        }
+        assertThat(new AiService(null, null, "k", "https://ai.example.com/v1", "m", Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4).enabled()).isTrue();
     }
 }
