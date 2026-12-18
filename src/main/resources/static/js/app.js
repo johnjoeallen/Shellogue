@@ -787,7 +787,7 @@ function applyTabs() {
 /** Redraws the tab bar if it is the one belonging to this workspace. */
 function refreshTabs(ws) {
   const c = state.view === 'conversation' ? active() : null;
-  if (c && c.live && workspaceFor(c) === ws) renderTabs(c);
+  if (c && c.live && workspaceFor(c) === ws) { renderTabs(c); updateHeader(); } // the status follows the terminal on show
 }
 
 window.addEventListener('message', (e) => {
@@ -899,6 +899,12 @@ function updateHeader() {
   badge.classList.toggle('live', c.live);
   if (c.live) {
     sub.textContent = `${c.account || hostOf(c.host)?.account || ''}@${c.host}:${c.shell.cwd}`;
+    const term = terminalOf(c);
+    if (term) { // a terminal is on show: its own connection is what the status is about
+      const ended = term.state === 'closed', lost = term.state === 'lost';
+      status.replaceChildren(h('span', { class: 'dot ' + (ended || lost ? 'down' : 'up') }), ended ? 'Terminal ended' : lost ? 'Disconnected' : 'Terminal connected');
+      return;
+    }
     const label = { connected: 'SSH connected', connecting: 'Connecting…', new: 'Not connected yet', disconnected: 'Disconnected' }[c.status] || c.status;
     status.replaceChildren(h('span', { class: 'dot ' + (c.status === 'connected' ? 'up' : 'down') }), label);
     return;
@@ -1097,6 +1103,7 @@ function runLive(conv, text, force = false, plain = false) {
   }
   const block = addBlock(conv, { type: 'out', cmd: text, host: conv.host, raw: '', exit: null, started: new Date(), running: true, dataset: null, view: 'raw', live: true, truncated: false, plain });
   armQuiet(conv, block);
+  if (conv.status === 'disconnected') attach(conv); // the socket dropped and came back: say so to the server and refresh the status
   sendMessage({ t: 'run', conv: conv.serverId, id: String(block.id), cmd: text, ...(force ? { force: true } : {}) }).catch(() => failBlock(block, 'Could not reach the Shellogue server.'));
 }
 
@@ -1158,6 +1165,8 @@ function failBlock(block, message) {
 
 function onServerMessage(m) {
   const conv = liveConv(m.conv);
+  // The server runs commands without a fresh attach after the socket reconnects, so output from the shell is proof it is up.
+  if (conv && conv.status !== 'connected' && (m.t === 'out' || m.t === 'end')) { conv.status = 'connected'; updateHeader(); }
   switch (m.t) {
     case 'attached':
       if (!conv) return;
