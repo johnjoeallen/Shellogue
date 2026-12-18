@@ -1357,7 +1357,7 @@ function renderNav() {
     ] : []),
     h('div', { class: 'nav-title', text: 'Workspace' }),
     h('button', { class: 'nav-item conv' + (state.view === 'dashboard' ? ' current' : ''), onclick: () => { state.view = 'dashboard'; render(); }, text: 'Dashboard' }),
-    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/audit', text: 'Audit log' })] : []),
+    ...(state.me?.admin ? [h('a', { class: 'nav-item conv', href: '/admin/hosts', text: 'Manage hosts' }), h('a', { class: 'nav-item conv', href: '/admin/users', text: 'Manage users' }), h('a', { class: 'nav-item conv', href: '/admin/audit', text: 'Audit log' })] : []),
   );
 }
 
@@ -1857,7 +1857,6 @@ meReady.then((me) => {
       setInterval(tick, 30000);
       who.append(left);
     }
-    if (me.admin) who.append(h('a', { href: '/admin/users', text: 'Manage users' }));
     who.append(h('button', { type: 'button', text: 'Sign out', onclick: () => {
       fetch('/logout', { method: 'POST', headers: { [me.csrf.header]: me.csrf.token } }).finally(() => { location.href = '/login?out'; });
     } }));
