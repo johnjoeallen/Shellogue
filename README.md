@@ -10,9 +10,9 @@ A self-hosted, browser-based SSH workspace that presents shell sessions as conve
 
 Shellogue is fully functional without an AI provider, an API key or any external AI service. Remote hosts need only standard SSH access; no agent is installed on them.
 
-![Shellogue showing three things at once: a bar chart of disk usage from df -hl, a README rendered as a formatted document, and the df manual page in a panel on the right](docs/images/ui-overview.png)
+![Shellogue with three panes: the chat showing df -hl drawn as a bar chart, the AI assistant's answer with suggested commands in its own panel, and the df manual page in a panel on the right](docs/images/ui-overview.png)
 
-*A real conversation: `df -hl` drawn as a chart, `cat README.md` shown as a document, and `/man df` open beside the chat. The raw output is always one click away.*
+*A real conversation on a demo machine: `df -hl` drawn as a chart, the assistant's answer in its own panel beside the chat (with its suggested commands), and `/man df` open on the right. The raw output is always one click away. The assistant's answer here was written by a local stand-in service that reads the `df` output it is sent, not by a real model: no particular AI service is needed or assumed.*
 
 > **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, live monitoring and dashboards, and AI that can act (the advice-only assistant works). The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
 >
@@ -20,7 +20,7 @@ Shellogue is fully functional without an AI provider, an API key or any external
 
 **Contents:** [How it works](#how-it-works) · [Security model](#security-model) · [What works today](#what-works-today) · [Roadmap](#roadmap) · [Running locally](#running-locally) · [Configuration](#configuration) · [Documentation](#documentation)
 
-![A df -h response drawn as capacity bars for each mount point, with hosts and conversations in the sidebar](docs/images/ui-disk-utilisation.png)
+![A df -h response drawn as capacity bars for each mount point, with the chat and terminal tabs above the conversation](docs/images/ui-disk-utilisation.png)
 
 *A `df -h` response with visualisation on: commands on the right, output blocks on the left.*
 
@@ -39,7 +39,7 @@ The interface resembles a messaging app. Your commands appear on the right and t
 - A leading `\` forces literal shell execution, for example `\/visual` or `\? `. It also turns off rendering for that command: `\cat README.md` or `\df -h` runs normally and shows plain text, with no document, table or chart.
 - Typing `/` opens a searchable palette with help and argument hints. `?` calls the AI only when submitted as a request.
 
-![The command palette after typing a slash, listing /help, /hosts, /connect, /disconnect, /sessions, /visual, /terminal, /chart and /table](docs/images/ui-command-discovery.png)
+![The command palette after typing a slash, listing /help, /hosts, /connect, /disconnect, /sessions, /visual, /man and /info, each with a one-line description and its arguments](docs/images/ui-command-discovery.png)
 
 *Typing `/` opens the command palette.*
 
@@ -90,11 +90,11 @@ Commands with a visualisation today. The match is on the command's first word, t
 
 `cat README.md` with visualisation on shows the file as a document rather than as marked-up text, and `cat data.csv` or `cat package.json` as a table or a tree. The extension on the one file you named decides, and the raw text is always one click away on the Raw button.
 
-![A README drawn as a document: headings, nested bullets, task boxes, a quote, a code block with its language, an aligned table, and a link](docs/images/ui-markdown.png)
+![A README drawn as a document: a heading, a paragraph, an embedded diagram image, and a table of commands to try](docs/images/ui-markdown.png)
 
 If the command does not say what the text is (`curl -s https://…/README`, or a file with no extension), say so afterwards: `/render md`, `/render json`, `/render csv` or `/render tsv` reads the last output (or the selected one) as that, without running anything again. `/render` on its own shows the structured view a block already has. `/render` needs visualisation on, like `/chart`, and refuses output that was cut off at the size limit, so you never see half a file presented as the whole.
 
-![cat data.csv drawn as a sortable table with numbers right-aligned, below a cat -n of the README left as raw text](docs/images/ui-csv-file.png)
+![cat servers.csv drawn as a sortable table of hosts with numbers right-aligned](docs/images/ui-csv-file.png)
 
 A markdown file is untrusted text, so it is never turned into HTML. The server parses it with [commonmark-java](https://github.com/commonmark/commonmark-java) (CommonMark with GitHub tables, strikethrough and task lists) into plain data, and the page draws that data with fixed components, inserting every string as text. Raw HTML in a file is shown as text, never run, and HTML comments are dropped. A link keeps its address only if it is `http` or `https` (a `javascript:` address, a relative path or anything else leaves just the words), links open in a new tab with `noopener noreferrer`, and images are never fetched: they show as `[image] alt text` with a link. The one exception is a picture written into the file itself as a `data:` address (`![](data:image/png;base64,...)`): it carries its own bytes and makes no request, so the server checks that it is really a PNG, JPEG, GIF or WebP (never SVG), no larger than 128 KiB and 4096 pixels a side, and the page then draws it. A document over 256 KiB, or one with an extreme number of nodes or levels of nesting, is shown as text.
 
@@ -104,15 +104,15 @@ Adding a command is adding a file, not code: a recipe in `src/main/resources/vis
 
 Every output panel has a chevron that folds it down to a one-line heading (with how many lines it holds) and back, and a ✕ that removes the panel from the conversation; the command above it stays. ✕ is not offered while the command is still running (use `/stop`). A closed panel is gone: it no longer appears in `/history` or in what "chat + shell" sends the assistant, though a copy pinned to the Dashboard stays there.
 
-With visualisation off, output stays as raw text, with a copy button:
+With visualisation off, output stays as raw text, with copy, fold and close buttons:
 
-![Raw df output as plain text with a copy button, and Visualisation OFF under the command box](docs/images/ui-raw-output-toolbar.png)
+![Raw df output as plain text with copy, fold and close buttons, and Visualisation OFF under the command box](docs/images/ui-raw-output-toolbar.png)
 
 With it on, recognised output is drawn natively:
 
 | Memory (`free -h`) | Devices (`lsblk -J`) |
 | --- | --- |
-| ![A memory ring showing 15% of 123 GiB used, with used and available](docs/images/ui-memory.png) | ![A device tree of nvme0n1 and its seven partitions, with sizes and mount points](docs/images/ui-block-devices.png) |
+| ![A memory ring showing 18% of 123 GiB used, with used and available](docs/images/ui-memory.png) | ![A device tree of nvme0n1 and its seven partitions, with sizes and mount points](docs/images/ui-block-devices.png) |
 
 Earlier output can be converted afterwards without re-running anything. Here `ps` was run first with visualisation off, then `/visual` and `/chart bar` turned it into a chart:
 
@@ -187,6 +187,14 @@ The pin works today: the pin icon on a panel (or `/pin`) adds it to the **Dashbo
 ### Optional AI
 
 `?` asks the assistant a question, for example `? why is /var full`. It is **advice only**: it explains output and suggests commands, and it never runs anything by itself. Each suggested command has **Copy**, **Paste** (into the command box, to read and press Enter) and **Run**. A click on Run asks you to confirm; Ctrl+click (Cmd+click on a Mac) runs it at once. A command run this way is tagged "from AI" in the conversation. Questions and answers appear in an **AI panel** to the right of the chat (before the manual panel), so the chat keeps only commands and their output (`/ai panel` shows or hides it).
+
+![The chat shows df -hl as a bar chart with /opt/backups at 91%. The AI panel on the right answers a question about disk use, names that filesystem, and offers two suggested commands, each with Copy, Paste and Run buttons, with a note of what was sent and to where](docs/images/ui-ai-panel.png)
+
+*A question with "chat + shell" context: the answer names the fullest filesystem in the `df` output that was sent, and each suggested command has **Copy**, **Paste** and **Run**. The line at the bottom of the panel says what was sent and to where. (The answer comes from a local stand-in service, as above.)*
+
+![After Run and Confirm, the suggested du command appears in the chat tagged "from AI", with its output below it](docs/images/ui-ai-run.png)
+
+*After **Run** and **Confirm**, the command runs in the conversation it was asked in, as if typed, and is tagged "from AI". Nothing runs without that confirmation (Ctrl or Cmd+click skips it).*
 
 - **On when the server is set up for it.** Set `SHELLOGUE_AI_API_KEY` (an application secret, never logged or returned) together with `SHELLOGUE_AI_BASE_URL` and `SHELLOGUE_AI_MODEL`, and the assistant exists; otherwise the application runs as usual and `?` says it is not set up. Any service that speaks the OpenAI chat-completions format works, and nothing assumes a particular one. Answers are streamed into the AI panel as they are written, so a slow service never leaves the page waiting on a silent connection; one that stops answering is cut off after `SHELLOGUE_AI_TIMEOUT` of silence (or `SHELLOGUE_AI_MAX_DURATION` in all) and what had arrived is kept.
 - **You choose what leaves.** Two buttons under the command box, or `/ai`: **AI on / AI off** (while it is off, `?` sends nothing) and **Context**. *Chat only* sends your earlier `?` questions in the conversation and its replies, so follow-ups work, and no shell commands or output. *Chat + shell* also sends your last few commands and what they printed (at most 8 KB, newest kept). Passwords, keys and tokens are taken out of everything first. Nothing is sent until you ask, and each answer says exactly what was sent and where. Output from real hosts reaches the provider's servers in *Chat + shell*, so use *Chat only* for anything you would not paste into a chat.
