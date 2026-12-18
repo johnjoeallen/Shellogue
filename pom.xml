@@ -51,6 +51,12 @@
       <artifactId>eddsa</artifactId>
       <version>0.3.0</version>
     </dependency>
+    <!-- Fetches remote images for markdown documents, only when an administrator turns the image proxy on: its DNS
+         resolver hook lets the address that was checked be the address that is connected to. -->
+    <dependency>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
+    </dependency>
     <dependency>
       <groupId>org.commonmark</groupId>
       <artifactId>commonmark</artifactId>

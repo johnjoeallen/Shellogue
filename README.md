@@ -98,6 +98,8 @@ If the command does not say what the text is (`curl -s https://…/README`, or a
 
 A markdown file is untrusted text, so it is never turned into HTML. The server parses it with [commonmark-java](https://github.com/commonmark/commonmark-java) (CommonMark with GitHub tables, strikethrough and task lists) into plain data, and the page draws that data with fixed components, inserting every string as text. Raw HTML in a file is shown as text, never run, and HTML comments are dropped. A link keeps its address only if it is `http` or `https` (a `javascript:` address, a relative path or anything else leaves just the words), links open in a new tab with `noopener noreferrer`, and images are never fetched: they show as `[image] alt text` with a link. The one exception is a picture written into the file itself as a `data:` address (`![](data:image/png;base64,...)`): it carries its own bytes and makes no request, so the server checks that it is really a PNG, JPEG, GIF or WebP (never SVG), no larger than 128 KiB and 4096 pixels a side, and the page then draws it. A document over 256 KiB, or one with an extreme number of nodes or levels of nesting, is shown as text.
 
+**Remote images (off by default).** With `SHELLOGUE_IMAGES_PROXY=true` the server can fetch an image on your behalf, but only when you ask. Each remote image shows as `[image] alt text` with a **Load from example.org** button naming the host; a click loads that one image. `/images` loads the images in the last document (it says which hosts it is contacting, up to 20 images), and `/images on` or `/images off` does the same for every document until the page is reloaded. The page never fetches an image itself and its security policy still refuses remote images: the server fetches, checks and hands over the bytes. It accepts only `https` on port 443 and a real host name (never an IP address or a user name in the address), resolves the name once and refuses loopback, private, link-local, cloud-metadata, carrier-grade NAT and reserved addresses (written any way, including an IPv4 address inside an IPv6 one), connects to the address it checked, follows at most three redirects and checks each one the same way, sends no cookies or referrer, and refuses anything over 2 MiB, over 8192 pixels a side, slower than a few seconds, or that is not really a PNG, JPEG, GIF or WebP (the host's content type is not trusted; SVG is refused). Each fetch is audited by host only, and each person is limited to 60 a minute.
+
 Adding a command is adding a file, not code: a recipe in `src/main/resources/visualisers/`, or in a directory named by `SHELLOGUE_VISUAL_RECIPES_DIR` (which can replace a built-in one). The language has no loops or code, every run has time and size limits, and a recipe that does not fit the output shows the raw text. [Visualisation recipes](docs/visualisation-recipes.md) is the reference, with a worked example (`ss`).
 
 With visualisation off, output stays as raw text, with a copy button:
@@ -122,7 +124,7 @@ Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`,
 
 ### Slash commands
 
-`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/title` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/title` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/images` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
 
 ### Manual pages: /man and /info
 
@@ -278,6 +280,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | The sandbox VM's SSH host key, pinned (print it with `demo-vm/vm.sh host-key`) | `SHELLOGUE_DEMO_CONTROL_HOST_KEY` | none (required when enabled) |
 | How long a sandbox may sit idle before it is removed | `SHELLOGUE_DEMO_IDLE_TTL` | `30m` |
 | Images offered, as `key:Label` pairs (the keys must exist in the VM's `/etc/shellogue-sandbox.conf`) | `SHELLOGUE_DEMO_IMAGES` | `debian13:Debian 13,ubuntu24:Ubuntu 24.04` |
+| Let the server fetch remote images for markdown documents when asked (see "Remote images" above) | `SHELLOGUE_IMAGES_PROXY` (and `_MAX_BYTES`, `_TIMEOUT`, `_CONCURRENCY`) | `false` (2097152, `8s`, `4`) |
 | Terminals open at once: per host account, per user, per demo account | `SHELLOGUE_TERMINALS_PER_HOST_ACCOUNT`, `_PER_USER`, `_PER_DEMO_USER` | `4`, `8`, `2` |
 | Chats open at once: per host account, per demo account | `SHELLOGUE_CHATS_PER_HOST_ACCOUNT`, `SHELLOGUE_CHATS_PER_DEMO_USER` | `6`, `2` |
 | Minutes a terminal may run with no page attached before it is closed | `SHELLOGUE_TERMINALS_DETACHED_MINUTES` | `15` |

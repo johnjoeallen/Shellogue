@@ -15,6 +15,7 @@ export const COMMANDS = [
   { name: 'table', args: '', summary: 'Render selected output as a table' },
   { name: 'tree', args: '', summary: 'Render selected hierarchical output' },
   { name: 'render', args: '[md|json|csv|tsv]', summary: 'Show the last output as a document, tree or table, e.g. /render md' },
+  { name: 'images', args: '[on|off]', summary: 'Load the remote images in the last document; /images on or off does it for every document' },
   { name: 'watch', args: '<interval> <cmd>', summary: 'Monitor a command (e.g. /watch 5s uptime)' },
   { name: 'stop', args: '', summary: 'Stop the most recent watch' },
   { name: 'pin', args: '', summary: 'Pin selected output to the dashboard' },

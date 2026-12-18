@@ -5,7 +5,12 @@ import { h } from './dom.js';
 
 // The server checks the bytes of an embedded picture; this only makes sure nothing but a PNG, JPEG, GIF or WebP data address reaches src.
 const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-const MAX_DEPTH = 60; // the server stops well before this; it only guards the page against anything unexpected
+const MAX_DEPTH = 60;
+const MAX_AUTO_IMAGES = 20; // a document that asks for more than this has to be loaded image by image
+
+// What the page lends this module while it draws one document: whether remote images can be fetched, whether to fetch them
+// now, and how to (see app.js). Null when they cannot: the images then show by name, as they always did.
+let images = null; // the server stops well before this; it only guards the page against anything unexpected
 
 function safeHref(url) {
   if (typeof url !== 'string' || url.length > 2000) return null;
@@ -36,10 +41,43 @@ function inline(n, depth) {
     case 'img': { // only an embedded picture the server verified is drawn; anything else is named, and linked when the address is safe
       if (typeof n.data === 'string' && DATA_IMAGE.test(n.data)) return h('img', { class: 'doc-pic', src: n.data, alt: String(n.alt || ''), loading: 'lazy', decoding: 'async' });
       const label = h('span', { class: 'doc-img' }, '[image] ', String(n.alt || ''));
-      return n.url ? link(n.url, [label]) : label;
+      const named = n.url ? link(n.url, [label]) : label;
+      return n.url && images ? remoteImage(n, named, images) : named;
     }
     default: return '';
   }
+}
+
+/** A remote image is never loaded by the document itself: it waits for a click (or /images), then the server fetches it. */
+function remoteImage(n, named, ctx) {
+  let host = '';
+  try {
+    const u = new URL(n.url);
+    if (u.protocol !== 'https:') return named;
+    host = u.host;
+  } catch {
+    return named;
+  }
+  const alt = String(n.alt || '');
+  const problem = h('span', { class: 'doc-err' });
+  const button = h('button', { class: 'chip doc-load', type: 'button', text: `Load from ${host}`, title: `Ask Shellogue to fetch this image from ${host}` });
+  const box = h('span', { class: 'doc-remote' }, named, ' ', button, problem);
+  const show = () => {
+    button.disabled = true;
+    button.textContent = 'Loading…';
+    problem.textContent = '';
+    ctx.load(n.url).then((src) => {
+      if (typeof src !== 'string' || !src.startsWith('blob:')) throw new Error('The image could not be shown.');
+      box.replaceChildren(h('img', { class: 'doc-pic', src, alt, decoding: 'async' }));
+    }).catch((e) => {
+      button.disabled = false;
+      button.textContent = `Load from ${host}`;
+      problem.textContent = ` ${e && e.message ? e.message : 'The image could not be loaded.'}`;
+    });
+  };
+  button.addEventListener('click', show);
+  if (ctx.auto && ctx.budget.left > 0) { ctx.budget.left--; queueMicrotask(show); }
+  return box;
 }
 
 const inlines = (list, depth) => (list || []).map((n) => inline(n, depth));
@@ -78,6 +116,12 @@ function block(b, depth) {
   }
 }
 
-export function renderDocument(ds) {
-  return h('div', { class: 'doc' }, (ds.blocks || []).map((b) => block(b, 0)));
+/** `lend` is optional: { enabled, auto, load(url) -> Promise<blob address> }. */
+export function renderDocument(ds, lend) {
+  images = lend && lend.enabled ? { auto: !!lend.auto, load: lend.load, budget: { left: MAX_AUTO_IMAGES } } : null;
+  try {
+    return h('div', { class: 'doc' }, (ds.blocks || []).map((b) => block(b, 0)));
+  } finally {
+    images = null;
+  }
 }

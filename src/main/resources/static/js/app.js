@@ -25,6 +25,7 @@ const state = {
   demoBusy: null, // key of the sandbox being started
   demoError: '',
   demoWait: null, // { position, message } while waiting for a free machine
+  imagesAuto: false, // /images on: fetch the remote images of every document (until the page is reloaded)
   visualPrefs: {}, // recipe id -> 'table' | 'chart', this user's last choice, loaded after sign-in
   live: false, // true when the user has real hosts; otherwise the simulated demo is shown
 };
@@ -142,6 +143,7 @@ const handlers = {
   table: (c) => retro(c, 'table'),
   tree: (c) => retro(c, 'tree'),
   render: (c, args) => renderAs(c, (args[0] || '').toLowerCase()),
+  images: (c, args) => images(c, args),
   watch: (c, args) => (c.live ? note(c, 'Not available yet', '/watch is not implemented for live hosts yet.') : startWatch(c, args)),
   stop: (c) => {
     if (c.live) {
@@ -330,7 +332,79 @@ function renderView(b) {
   const ds = b.dataset;
   if (b.view === 'table') return renderTable(ds);
   if (b.view === 'chart') return nativeIsChart(ds) ? renderNative(ds) : renderBarChart(ds);
-  return renderNative(ds); // native and tree
+  return renderNative(ds, imageLoading(b)); // native and tree
+}
+
+// ---------- remote images in documents ----------
+// A remote image is only ever fetched by the server, and only when asked: a click on its Load button, /images for the last
+// document, or /images on for all of them. The page's policy never allows a remote image directly; what comes back is
+// drawn from a blob address made here. Turning images on lasts until the page is reloaded.
+const imageCache = new Map(); // address -> Promise<blob address>, so a redraw does not fetch again
+const IMAGE_CACHE_MAX = 100;
+
+function loadRemoteImage(url) {
+  if (imageCache.has(url)) return imageCache.get(url);
+  const p = fetch('/api/image', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ url }) })
+    .then(async (r) => {
+      if (!r.ok) {
+        const why = await r.json().catch(() => null);
+        throw new Error(why && why.message ? why.message : `The image could not be loaded (${r.status}).`);
+      }
+      const blob = await r.blob();
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(blob.type)) throw new Error('That is not an image Shellogue can show.');
+      return URL.createObjectURL(blob);
+    })
+    .catch((e) => { imageCache.delete(url); throw e; });
+  imageCache.set(url, p);
+  while (imageCache.size > IMAGE_CACHE_MAX) {
+    const oldest = imageCache.keys().next().value;
+    imageCache.get(oldest).then((src) => URL.revokeObjectURL(src)).catch(() => {});
+    imageCache.delete(oldest);
+  }
+  return p;
+}
+
+function imageLoading(b) {
+  return { enabled: !!state.me?.remoteImages, auto: state.imagesAuto || !!b.imagesOn, load: loadRemoteImage };
+}
+
+/** Every https image address in a document's data, in order and without repeats. */
+function remoteImagesIn(ds) {
+  const found = [];
+  const walk = (x) => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === 'object') {
+      if (x.t === 'img' && typeof x.url === 'string' && x.url.startsWith('https:') && !found.includes(x.url)) found.push(x.url);
+      Object.values(x).forEach(walk);
+    }
+  };
+  walk(ds);
+  return found;
+}
+
+const imageHost = (url) => { try { return new URL(url).host; } catch { return ''; } };
+
+function images(c, args) {
+  if (!state.me?.remoteImages) return note(c, 'Remote images are off', 'This server is not set up to fetch remote images. Images in a document show by name, with a link you can open yourself.', 'error');
+  const a = (args[0] || '').toLowerCase();
+  if (a === 'on' || a === 'off') {
+    state.imagesAuto = a === 'on';
+    for (const x of state.conversations) for (const b of x.blocks) if (b.type === 'out' && b.dataset?.view?.type === 'document') refreshBlock(b);
+    return note(c, a === 'on' ? 'Remote images are on' : 'Remote images are off', a === 'on'
+      ? 'Every document you show now has its remote images fetched by the server as it is drawn, up to 20 a document. Type /images off to stop; reloading the page also turns it off.'
+      : 'Remote images show by name again, with a Load button for each.');
+  }
+  if (a) return note(c, 'Usage', '/images loads the images in the last document. /images on or /images off does it for every document.', 'error');
+  const doc = [...c.blocks].reverse().find((b) => b.type === 'out' && b.dataset?.view?.type === 'document');
+  if (!doc) return note(c, 'No document to load images for', 'Show a markdown file first, for example cat README.md.', 'error');
+  if (doc.view === 'raw') return note(c, 'The document is shown as text', 'Turn on /visual, or use /render md, and then /images.', 'error');
+  const urls = remoteImagesIn(doc.dataset);
+  if (!urls.length) return note(c, 'No remote images', 'The last document has no images that can be loaded from the web.');
+  doc.imagesOn = true;
+  refreshBlock(doc);
+  const hosts = [...new Set(urls.map(imageHost))].filter(Boolean);
+  const shown = Math.min(urls.length, 20);
+  return note(c, `Loading ${shown} image${shown === 1 ? '' : 's'}`, `The server is fetching them from ${hosts.join(', ')}.${urls.length > shown ? ` The other ${urls.length - shown} wait for their own Load buttons.` : ''}`);
 }
 
 function pin(b) {

@@ -37,16 +37,30 @@ final class DataImage {
         } catch (IllegalArgumentException e) {
             return null;
         }
-        if (bytes.length < 24 || bytes.length > MAX_BYTES) return null;
-        int[] size = switch (declared) {
-            case "png" -> png(bytes);
-            case "gif" -> gif(bytes);
-            case "jpeg" -> jpeg(bytes);
-            default -> webp(bytes);
-        };
-        if (size == null || size[0] <= 0 || size[1] <= 0 || size[0] > MAX_SIDE || size[1] > MAX_SIDE
-                || (long) size[0] * size[1] > MAX_PIXELS) return null;
+        if (bytes.length > MAX_BYTES) return null;
+        Detected image = sniff(bytes);
+        if (image == null || !image.type().equals(declared) || !within(image, MAX_SIDE, MAX_PIXELS)) return null;
         return PREFIX + declared + ";base64," + Base64.getEncoder().encodeToString(bytes);
+    }
+
+    /** What the bytes really are, whatever anyone claimed: the format and the size in pixels. */
+    record Detected(String type, int width, int height) { }
+
+    /** Looks at the bytes themselves. Null unless they are a PNG, JPEG, GIF or WebP with a readable header. */
+    static Detected sniff(byte[] b) {
+        if (b == null || b.length < 24) return null;
+        String type;
+        int[] size;
+        if (u8(b, 0) == 0x89) { type = "png"; size = png(b); }
+        else if (at(b, 0, "GIF8")) { type = "gif"; size = gif(b); }
+        else if (u8(b, 0) == 0xff) { type = "jpeg"; size = jpeg(b); }
+        else if (at(b, 0, "RIFF")) { type = "webp"; size = webp(b); }
+        else return null;
+        return size == null ? null : new Detected(type, size[0], size[1]);
+    }
+
+    static boolean within(Detected d, int maxSide, long maxPixels) {
+        return d.width() > 0 && d.height() > 0 && d.width() <= maxSide && d.height() <= maxSide && (long) d.width() * d.height() <= maxPixels;
     }
 
     private static int u8(byte[] b, int i) { return b[i] & 0xff; }
@@ -65,7 +79,7 @@ final class DataImage {
         boolean sig = u8(b, 0) == 0x89 && at(b, 1, "PNG\r\n") && u8(b, 6) == 0x1a && u8(b, 7) == 0x0a;
         if (!sig || !at(b, 12, "IHDR")) return null;
         long w = be32(b, 16), h = be32(b, 20);
-        return w > MAX_SIDE || h > MAX_SIDE ? new int[] {MAX_SIDE + 1, 1} : new int[] {(int) w, (int) h};
+        return new int[] {(int) Math.min(w, Integer.MAX_VALUE), (int) Math.min(h, Integer.MAX_VALUE)};
     }
 
     private static int[] gif(byte[] b) {
