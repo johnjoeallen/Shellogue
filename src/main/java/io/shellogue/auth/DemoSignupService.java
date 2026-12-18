@@ -261,12 +261,13 @@ public class DemoSignupService {
         return u;
     }
 
-    /** One link an administrator made, as the administrator sees it. The link itself is never kept, only its hash. */
-    public record Invite(UUID id, String note, String createdBy, Instant createdAt, String status, Instant until, String demoUser, boolean active) { }
+    /** One link an administrator made, as the administrator sees it. {@code token} is there only while the link works, so it can be copied again. */
+    public record Invite(UUID id, String note, String createdBy, Instant createdAt, String status, Instant until, String demoUser, boolean active, String token) { }
 
     /**
      * Makes a link to send to anyone, good for {@code days}. The first press starts a demo; later presses sign in to that same demo
-     * while it runs, so whoever has the link can go back to it, and start a new one if it has ended. Returns the link, shown once.
+     * while it runs, so whoever has the link can go back to it, and start a new one if it has ended. The token is kept (it is
+     * what the Users page copies) until the link is revoked or runs out; the emailed links never keep it.
      */
     public String createInvite(String admin, String note, int days, String baseUrl, String ip) {
         int valid = Math.min(Math.max(days, 1), 30);
@@ -274,8 +275,8 @@ public class DemoSignupService {
         if (clean.length() > 80) clean = clean.substring(0, 80);
         String token = newToken();
         UUID id = UUID.randomUUID();
-        jdbc.update("insert into demo_request (id, email, token_hash, expires_at, invite, note, created_by) values (?, '', ?, now() + (? * interval '1 day'), true, ?, ?)",
-                id, hash(token), valid, clean, admin);
+        jdbc.update("insert into demo_request (id, email, token_hash, expires_at, invite, note, created_by, link_token) values (?, '', ?, now() + (? * interval '1 day'), true, ?, ?, ?)",
+                id, hash(token), valid, clean, admin, token);
         audit.recordQuietly(admin, "demo.invite.create", id.toString(), "good for " + valid + " days", ip);
         return baseUrl + "/demo/activate?token=" + token;
     }
@@ -284,7 +285,7 @@ public class DemoSignupService {
     public List<Invite> invites() {
         return jdbc.query("""
                 select r.id, r.note, r.created_by, r.created_at, r.expires_at, r.revoked_at, r.user_id,
-                       u.username, u.expires_at, u.enabled, r.expires_at > now()
+                       u.username, u.expires_at, u.enabled, r.expires_at > now(), r.link_token
                 from demo_request r left join app_user u on u.id = r.user_id
                 where r.invite order by r.created_at desc limit 100""", (rs, i) -> {
             Instant ends = rs.getTimestamp(9) == null ? null : rs.getTimestamp(9).toInstant();
@@ -298,13 +299,13 @@ public class DemoSignupService {
             else if (demoLive) { status = "Demo running"; active = true; }
             else { status = "Demo ended; the link starts a new one"; active = true; }
             Instant until = rs.getTimestamp(6) != null ? null : rs.getTimestamp(5).toInstant(); // the link's own end date
-            return new Invite((UUID) rs.getObject(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant(), status, until, rs.getString(8), active);
+            return new Invite((UUID) rs.getObject(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant(), status, until, rs.getString(8), active, active ? rs.getString(12) : null);
         });
     }
 
     /** Stops the link working. A demo it already started runs to its end, but the link cannot start another. */
     public boolean revokeInvite(UUID id, String admin, String ip) {
-        int n = jdbc.update("update demo_request set expires_at = now(), revoked_at = now() where id = ? and invite and revoked_at is null", id);
+        int n = jdbc.update("update demo_request set expires_at = now(), revoked_at = now(), link_token = null where id = ? and invite and revoked_at is null", id);
         if (n > 0) audit.recordQuietly(admin, "demo.invite.revoke", id.toString(), "", ip);
         return n > 0;
     }
@@ -312,6 +313,7 @@ public class DemoSignupService {
     @Scheduled(fixedDelayString = "PT1H")
     void purgeOldRequests() {
         jdbc.update("delete from demo_request where expires_at < now() - interval '1 day'");
+        jdbc.update("update demo_request set link_token = null where link_token is not null and expires_at < now()"); // a link that has run out is no longer kept
     }
 
     private static String newToken() {
