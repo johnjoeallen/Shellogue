@@ -136,11 +136,6 @@ table.data th.sortable:hover, table.data th.sortable:focus-visible { color: var(
 .stat strong { font-size: 22px; } .stat small { grid-column: 1 / -1; color: var(--muted); }
 .exact { margin-top: 8px; }
 
-.host-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.host-card { background: var(--panel-2); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
-.host-card.stale { opacity: .6; }
-.mini { font-size: 12px; display: grid; gap: 3px; }
-.mini .bar-track { height: 6px; }
 .field { display: grid; grid-template-columns: 140px 1fr; gap: 12px; align-items: center; margin: 6px 0; color: var(--muted); }
 .field input { background: #0f1722; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; color: var(--text); font: inherit; }
 
