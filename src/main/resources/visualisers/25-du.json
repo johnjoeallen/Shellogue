@@ -23,7 +23,7 @@
     }
   },
   "steps": [
-    { "table": { "header": false, "columns": ["Size", "Path"], "delimiter": "\t", "ragged": true } },
+    { "table": { "header": false, "columns": ["Size", "Path"], "delimiter": "\t", "ragged": true, "maxRows": 100000 } },
     { "filter": { "column": "Size", "matches": "^\\d" } },
     { "when": { "var": "human", "is": true }, "convert": { "Size": "size" } },
     { "when": { "var": "human", "is": false }, "convert": { "Size": { "as": "int", "times": "$unit", "unit": "bytes" } } },
