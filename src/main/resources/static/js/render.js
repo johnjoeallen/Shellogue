@@ -67,6 +67,13 @@ export function renderDonut(ds) {
     h('div', { class: 'legend' }, legend('Used', used, 'var(--teal)'), legend('Available', available, 'var(--track)')));
 }
 
+/** Small to large, linearly: green at 0, yellow at half of the largest, red at all of it. */
+function shareColour(share) {
+  return share < 0.5
+    ? `color-mix(in oklab, var(--yellow) ${Math.round(share * 200)}%, var(--teal))`
+    : `color-mix(in oklab, var(--red) ${Math.round((share - 0.5) * 200)}%, var(--yellow))`;
+}
+
 /** Trees up to this many nodes open fully; larger ones open this many levels, so a big JSON file is not a wall of rows. */
 const OPEN_FULLY = 60;
 const OPEN_LEVELS = 2;
@@ -107,7 +114,9 @@ export function renderTree(ds) {
     row.append(h('span', { class: 'tree-label', text: n.label }), h('span', { class: 'tree-detail', text: n.detail }));
     if (typeof n.share === 'number') { // a size next to its parent's (du): a bar behind the row
       row.classList.add('has-share');
-      row.style.setProperty('--share', `${Math.round(Math.max(0, Math.min(1, n.share)) * 100)}%`);
+      const share = Math.max(0, Math.min(1, n.share));
+      row.style.setProperty('--share', `${Math.round(share * 100)}%`);
+      row.style.setProperty('--share-colour', shareColour(share));
     }
     return wrap;
   };
