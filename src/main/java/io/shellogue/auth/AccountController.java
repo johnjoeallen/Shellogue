@@ -20,11 +20,14 @@ public class AccountController {
     private final AccountService accounts;
     private final AuditService audit;
     private final boolean demoSignup;
+    private final boolean imageProxy;
 
     public AccountController(AppUserRepository users, AccountService accounts, AuditService audit,
                              @org.springframework.beans.factory.annotation.Value("${shellogue.demo.enabled:false}") boolean demoEnabled,
-                             @org.springframework.beans.factory.annotation.Value("${shellogue.demo.signup:false}") boolean demoSignup) {
+                             @org.springframework.beans.factory.annotation.Value("${shellogue.demo.signup:false}") boolean demoSignup,
+                             @org.springframework.beans.factory.annotation.Value("${shellogue.images.proxy:false}") boolean imageProxy) {
         this.demoSignup = demoEnabled && demoSignup;
+        this.imageProxy = imageProxy;
         this.users = users;
         this.accounts = accounts;
         this.audit = audit;
@@ -78,6 +81,7 @@ public class AccountController {
         me.put("admin", u.admin());
         me.put("demo", u.demo());
         me.put("warnings", warnings);
+        me.put("remoteImages", imageProxy); // the server will fetch remote images for markdown documents when asked
         if (u.expiresAt() != null) me.put("expiresAt", u.expiresAt().toString()); // a self-service demo account ends then
         me.put("csrf", Map.of("header", csrf.getHeaderName(), "token", csrf.getToken()));
         return me;

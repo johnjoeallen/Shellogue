@@ -263,6 +263,9 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
 .doc-hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
 .doc-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
 .doc-img { color: var(--muted); font-style: italic; }
+.doc-remote { display: inline; }
+.doc-load { margin-left: 4px; padding: 1px 8px; font-size: 12px; }
+.doc-err { color: var(--red); font-size: 12px; }
 .doc-pic { display: block; max-width: 100%; height: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .doc-table-wrap { overflow-x: auto; margin: .8em 0; }
 .doc-table { border-collapse: collapse; }

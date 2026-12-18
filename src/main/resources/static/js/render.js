@@ -178,12 +178,12 @@ export function renderLines(series, { height = 150, labels = ['0 min', '5 min'] 
 }
 
 /** The default "visualised" view for a dataset: whatever its recipe's view asks for. */
-export function renderNative(ds) {
+export function renderNative(ds, lend) {
   switch (ds.view?.type) {
     case 'bars': return renderBars(ds);
     case 'donut': return renderDonut(ds);
     case 'tree': return renderTree(ds);
-    case 'document': return renderDocument(ds);
+    case 'document': return renderDocument(ds, lend);
     default: return renderTable(ds);
   }
 }
