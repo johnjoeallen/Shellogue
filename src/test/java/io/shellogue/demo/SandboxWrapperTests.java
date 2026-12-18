@@ -95,6 +95,18 @@ class SandboxWrapperTests {
     }
 
     @Test
+    void theWrapperKnowsTheShippedImagesWithoutAnyConfiguration() throws Exception {
+        // An already-built VM has an older configuration file: `vm.sh update` must be enough to offer a new distribution.
+        Files.writeString(conf, "BIND=127.0.0.1\nPORT_MIN=22000\nPORT_MAX=22002\nMAX_CONTAINERS=2\n");
+        for (String key : new String[] {"debian13", "ubuntu24", "rocky9"}) {
+            Result r = run("create " + USER + " " + key + " " + b64(KEY));
+            assertThat(r.exit()).as(key + ": " + r.err()).isZero();
+            assertThat(recorded()).contains("localhost/shellogue-demo:" + key);
+        }
+        assertThat(run("create " + USER + " alpine " + b64(KEY)).exit()).as("an image that is in neither place").isNotZero();
+    }
+
+    @Test
     void anUnknownImageStartsNothing() throws Exception {
         Result r = run("create " + USER + " alpine " + b64(KEY));
         assertThat(r.exit()).isNotZero();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the demo images with Docker or Podman, then (optionally) loads them into the sandbox VM.
 #
-#   demo-images/build.sh                       build debian13 and ubuntu24 locally
+#   demo-images/build.sh                       build debian13, ubuntu24 and rocky9 locally
 #   SANDBOX_SSH="ssh -p 2200 sandbox@127.0.0.1" demo-images/build.sh --load
 #                                              also stream them into the VM's rootless Podman over SSH
 #                                              (demo-vm/vm.sh load-images sets SANDBOX_SSH for you)
@@ -14,7 +14,7 @@ ENGINE="${CONTAINER_ENGINE:-$(command -v docker || command -v podman || true)}"
 [ -n "$ENGINE" ] || { echo "install docker or podman first" >&2; exit 1; }
 
 # key=base pairs. Adding a distribution is one more line here and one in the VM's /etc/shellogue-sandbox.conf.
-IMAGES=("debian13=debian:trixie-slim" "ubuntu24=ubuntu:24.04")
+IMAGES=("debian13=debian:trixie-slim" "ubuntu24=ubuntu:24.04" "rocky9=rockylinux:9")
 
 LOAD=""
 if [ "${1:-}" = "--load" ]; then LOAD="${SANDBOX_SSH:?set SANDBOX_SSH to the ssh command that reaches the sandbox account}"; fi
