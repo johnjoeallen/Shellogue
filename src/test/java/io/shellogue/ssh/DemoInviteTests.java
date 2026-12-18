@@ -111,6 +111,19 @@ class DemoInviteTests {
     }
 
     @Test
+    void thePageSeparatesHowLongTheLinkWorksFromHowLongADemoLasts() throws Exception {
+        String token = makeLink(30);
+        String page = mvc.perform(get("/demo/activate").param("token", token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String ends = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH).withZone(java.time.ZoneOffset.UTC)
+                .format(java.time.Instant.now().plus(java.time.Duration.ofDays(30)));
+        assertThat(page).contains("Each demo lasts").contains("24").contains("This link works until").contains(ends);
+        // Starting a demo does not shorten the link: it still says when it ends.
+        press(token);
+        String after = mvc.perform(get("/demo/activate").param("token", token)).andReturn().getResponse().getContentAsString();
+        assertThat(after).contains("This link works until").contains(ends);
+    }
+
+    @Test
     void whenTheDemoHasEndedButTheLinkIsStillGoodItStartsANewOne() throws Exception {
         String token = makeLink(7);
         AppUser first = press(token);
