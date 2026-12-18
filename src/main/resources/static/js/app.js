@@ -132,7 +132,7 @@ function aiThread(conv) { return (conv.aiThread ||= []); }
 async function runAi(conv, question) {
   if (!state.ai?.available) {
     addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
-    return note(conv, 'The AI assistant is not set up', 'This server has no AI provider key, so there is nothing to ask. Everything else works as usual.', 'error');
+    return note(conv, 'The AI assistant is not set up', (state.ai?.reason || 'This server has no AI provider key.') + ' There is nothing to ask until it is set up. Everything else works as usual.', 'error');
   }
   if (!question) return note(conv, 'Ask a question', 'Type a question after the ?, for example ? why is the disk almost full.', 'error');
   if (!state.aiOn) {
@@ -447,7 +447,7 @@ const handlers = {
   clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
   keys: () => { state.view = 'keys'; render(); },
   ai: (c, args = []) => {
-    if (!state.ai?.available) return note(c, 'The AI assistant is not set up', 'This server has no AI provider key, so there is nothing to turn on.', 'error');
+    if (!state.ai?.available) return note(c, 'The AI assistant is not set up', (state.ai?.reason || 'This server has no AI provider key.') + ' There is nothing to turn on until it is set up.', 'error');
     const word = (args[0] || '').toLowerCase();
     if (word === 'on') setAiOn(true);
     else if (word === 'off') setAiOn(false);
