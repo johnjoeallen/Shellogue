@@ -21,6 +21,8 @@ import tools.jackson.databind.json.JsonMapper;
 final class Steps {
 
     static final int MAX_ROWS = 5000;
+    /** What a recipe may raise a table's row limit to: a megabyte of output cannot hold many more lines than this. */
+    static final int HARD_MAX_ROWS = 100_000;
     static final int MAX_NODES = 5000;
     static final int MAX_DEPTH = 16;
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -105,14 +107,20 @@ final class Steps {
      * as {@code free}, whose rows start with a label the header lacks); {@code ragged} lets rows have fewer fields.
      * Extra fields join the last column, so a mount point with a space in it stays whole.
      */
-    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs) implements Step {
+    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs, int maxRows) implements Step {
         static TableStep parse(JsonNode b) {
-            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter");
+            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter", "maxRows");
             boolean header = !b.has("header") || b.get("header").asBoolean(true);
             List<String> columns = b.has("columns") ? strings(b.get("columns"), "columns") : null;
             if (!header && columns == null) throw new IllegalArgumentException("table: without a header line, \"columns\" must name the columns");
             return new TableStep(b.has("expectHeader") ? pattern(b.get("expectHeader").asString()) : null, columns, header,
-                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), tabs(b));
+                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), tabs(b), maxRows(b));
+        }
+
+        private static int maxRows(JsonNode b) {
+            int n = b.has("maxRows") ? b.get("maxRows").asInt(0) : MAX_ROWS;
+            if (n < 1 || n > HARD_MAX_ROWS) throw new IllegalArgumentException("table: \"maxRows\" is a number from 1 to " + HARD_MAX_ROWS);
+            return n;
         }
 
         private static boolean tabs(JsonNode b) {
@@ -153,7 +161,7 @@ final class Steps {
                 }
                 for (String n : names) row.putIfAbsent(n, null);
                 rows.add(row);
-                if (rows.size() > MAX_ROWS) throw new RecipeFailure("more than " + MAX_ROWS + " rows");
+                if (rows.size() > maxRows) throw new RecipeFailure("more than " + maxRows + " rows");
             }
             if (rows.isEmpty()) throw new RecipeFailure("no rows");
             return new Data.Table(cols, rows);
@@ -346,12 +354,14 @@ final class Steps {
      * A table of paths and sizes to a tree, for {@code du}: a row whose path lies inside another row's path becomes that
      * row's child, however the rows were ordered. A path whose directory is not listed (the output of
      * {@code du -sh a b}, or {@code du -d2} piped through {@code sort}) starts a tree of its own. Children are shown
-     * largest first, each with a {@code share}: its size next to the largest path in the output (which is 100%). A final {@code total} row (from {@code du -c}) is the sum, not a path, and is left out.
+     * largest first, each with a {@code share}: its size next to the largest path in the output (which is 100%). Output with more paths than {@code maxNodes} keeps the largest and sums the rest. A final {@code total} row (from {@code du -c}) is the sum, not a path, and is left out.
      */
-    private record PathTreeStep(String path, String size) implements Step {
+    private record PathTreeStep(String path, String size, int maxNodes) implements Step {
         static PathTreeStep parse(JsonNode b) {
-            known(b, "path", "size");
-            return new PathTreeStep(text(b, "path", null, true), text(b, "size", null, true));
+            known(b, "path", "size", "maxNodes");
+            int max = b.has("maxNodes") ? b.get("maxNodes").asInt(0) : 2000;
+            if (max < 1 || max > MAX_NODES) throw new IllegalArgumentException("pathtree: \"maxNodes\" is a number from 1 to " + MAX_NODES);
+            return new PathTreeStep(text(b, "path", null, true), text(b, "size", null, true), max);
         }
 
         private static final class Entry {
@@ -379,20 +389,51 @@ final class Steps {
                 Entry total = byPath.get("total");
                 if (total != null && top.get(top.size() - 1) == total && top.stream().allMatch(e -> e.bytes <= total.bytes)) top.remove(total);
             }
-            int[] count = { 0 };
             double biggest = top.stream().mapToDouble(e -> e.bytes).max().orElse(0);
-            List<Data.Node> roots = new ArrayList<>();
-            for (Entry e : sorted(top)) roots.add(node(e, e.path, biggest, 0, count, run));
+            Set<Entry> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            keepLargest(top, kept, run);
+            List<Data.Node> roots = new ArrayList<>(nodes(top, "", biggest, kept));
             return new Data.Tree(roots);
         }
 
-        private Data.Node node(Entry e, String label, double scale, int depth, int[] count, Run run) {
-            run.guard().check();
-            if (depth > MAX_DEPTH || ++count[0] > MAX_NODES) throw new RecipeFailure("the tree is too large");
-            List<Data.Node> kids = new ArrayList<>();
-            for (Entry k : sorted(e.kids)) kids.add(node(k, k.path.substring(e.path.length()).replaceFirst("^/", ""), scale, depth + 1, count, run));
+        /**
+         * A big directory has more paths than a page can show. The largest {@code maxNodes} are kept, each reached through
+         * its parent, down to {@code MAX_DEPTH} levels; the rest are summed into one "smaller items" row where they would
+         * have been, so the sizes still add up and nothing is hidden silently.
+         */
+        private void keepLargest(List<Entry> top, Set<Entry> kept, Run run) {
+            java.util.PriorityQueue<Entry> next = new java.util.PriorityQueue<>((x, y) -> x.bytes != y.bytes ? Double.compare(y.bytes, x.bytes) : x.path.compareTo(y.path));
+            java.util.Map<Entry, Integer> depth = new java.util.IdentityHashMap<>();
+            for (Entry e : top) { next.add(e); depth.put(e, 0); }
+            while (!next.isEmpty() && kept.size() < maxNodes) {
+                run.guard().check();
+                Entry e = next.poll();
+                kept.add(e);
+                int d = depth.get(e);
+                if (d < MAX_DEPTH) for (Entry k : e.kids) { next.add(k); depth.put(k, d + 1); }
+            }
+        }
+
+        private List<Data.Node> nodes(List<Entry> entries, String parentPath, double scale, Set<Entry> kept) {
+            List<Data.Node> out = new ArrayList<>();
+            double rest = 0;
+            int hidden = 0;
+            for (Entry e : sorted(entries)) {
+                if (!kept.contains(e)) { rest += e.bytes; hidden++; continue; }
+                String label = parentPath.isEmpty() ? e.path : e.path.substring(parentPath.length()).replaceFirst("^/", "");
+                out.add(node(e, label, scale, kept));
+            }
+            if (hidden > 0) out.add(new Data.Node(hidden + (hidden == 1 ? " smaller item" : " smaller items"), describe(rest, scale), List.of(), scale <= 0 ? 0.0 : Math.min(1.0, rest / scale)));
+            return out;
+        }
+
+        private Data.Node node(Entry e, String label, double scale, Set<Entry> kept) {
             double share = scale <= 0 ? 0.0 : Math.min(1.0, e.bytes / scale);
-            return new Data.Node(label, bytes(e.bytes) + " \u00b7 " + Math.round(share * 100) + "%", kids, share);
+            return new Data.Node(label, describe(e.bytes, scale), nodes(e.kids, e.path, scale, kept), share);
+        }
+
+        private static String describe(double bytes, double scale) {
+            return bytes(bytes) + " \u00b7 " + Math.round((scale <= 0 ? 0.0 : Math.min(1.0, bytes / scale)) * 100) + "%";
         }
 
         private static List<Entry> sorted(List<Entry> l) {

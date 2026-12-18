@@ -164,6 +164,34 @@ class RecipeTests {
     }
 
     @Test
+    void aBigDuKeepsTheLargestPathsAndSumsTheRest() {
+        StringBuilder out = new StringBuilder();
+        long total = 0;
+        for (int d = 0; d < 100; d++) {
+            long dir = 0;
+            for (int f = 0; f < 99; f++) { out.append(1 + f).append("\t./d").append(d).append("/f").append(f).append('\n'); dir += 1 + f; }
+            out.append(dir).append("\t./d").append(d).append('\n');
+            total += dir;
+        }
+        out.append(total).append("\t.\n");
+        JsonNode ds = run("du -b", out.toString()); // 10,000 lines: more than the table's default limit
+        assertThat(ds).as("a big directory still draws").isNotNull();
+        int[] nodes = { 0 };
+        countNodes(ds.get("roots"), nodes);
+        assertThat(nodes[0]).isLessThanOrEqualTo(2000 + 200).isGreaterThan(1000);
+        JsonNode root = ds.get("roots").get(0);
+        assertThat(root.get("label").asString()).isEqualTo(".");
+        assertThat(root.get("children").size()).as("every directory is larger than any file in it, so all 100 are kept").isEqualTo(100);
+        JsonNode lastDir = root.get("children").get(99);
+        JsonNode lastKid = lastDir.get("children").get(lastDir.get("children").size() - 1);
+        assertThat(lastKid.get("label").asString()).as("what was left out is said, not dropped").endsWith("smaller items");
+    }
+
+    private static void countNodes(JsonNode list, int[] n) {
+        for (JsonNode x : list) { n[0]++; countNodes(x.get("children"), n); }
+    }
+
+    @Test
     void duLeavesTheOutputsItCannotReadAsText() {
         assertThat(run("du --si -s a", "1.0M\ta\n")).isNull();
         assertThat(run("du -h --time a", "1.0M\t2024-01-01 10:00\ta\n")).isNull();
