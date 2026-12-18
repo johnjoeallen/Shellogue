@@ -179,7 +179,7 @@ class DemoInviteTests {
         byte[] bytes = token.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         assertThat(jdbc.queryForObject("select link_token from demo_request where token_hash = " + hash, String.class, bytes)).isEqualTo(token);
         String page = mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andReturn().getResponse().getContentAsString();
-        assertThat(page).contains("Copy link", "/js/copy-link.js").doesNotContain("Link made (shown once");
+        assertThat(page).contains("title=\"Copy link\"", "/js/copy-link.js").doesNotContain("Link made (shown once");
 
         // Using the link does not hide it: it can be copied again while the link works.
         press(token);
@@ -220,6 +220,6 @@ class DemoInviteTests {
     void theUsersPageListsTheLinksWithTheirState() throws Exception {
         makeLink(7);
         String page = mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(page).contains("Demo links", "Dana from Acme", "Waiting to be used", "Copy link", "Revoke");
+        assertThat(page).contains("Demo links", "Dana from Acme", "Waiting to be used", "title=\"Copy link\"", "title=\"Revoke link\"", "<svg");
     }
 }

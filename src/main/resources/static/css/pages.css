@@ -25,7 +25,11 @@ a { color: #9ec2ff; }
 h1.brand-title { display: flex; align-items: center; gap: 10px; }
 h1.brand-title img { flex: none; }
 
-/* Copy and Revoke beside each other in the demo links table */
+/* Small icon buttons: Copy and Revoke beside each other in the demo links table */
 td.actions { white-space: nowrap; }
 td.actions form { display: inline; margin: 0; }
-td.actions button { margin-right: 6px; }
+button.icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: 0 4px 0 0; padding: 0; background: transparent; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); }
+button.icon-btn:hover, button.icon-btn:focus-visible { background: var(--panel-2); color: var(--text); outline: none; border-color: var(--muted); }
+button.icon-btn.danger:hover, button.icon-btn.danger:focus-visible { color: var(--red); border-color: var(--red); }
+button.icon-btn.done { color: var(--teal); border-color: var(--teal); }
+button.icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }

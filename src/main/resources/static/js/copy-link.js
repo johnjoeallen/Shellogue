@@ -21,9 +21,9 @@ async function copy(text) {
 document.addEventListener('click', async (e) => {
   const button = e.target.closest('button[data-link]');
   if (!button) return;
-  const label = button.textContent;
+  const title = button.title;
   const ok = await copy(button.dataset.link);
   if (!ok) window.prompt('Copy this link', button.dataset.link); // the browser refused: let the person copy it by hand
-  button.textContent = ok ? 'Copied' : label;
-  setTimeout(() => { button.textContent = label; }, 1500);
+  if (ok) { button.classList.add('done'); button.title = 'Copied'; }
+  setTimeout(() => { button.classList.remove('done'); button.title = title; }, 1500);
 });
