@@ -267,7 +267,7 @@ function aiEntry(conv, e) {
   return wrap;
 }
 
-/** The AI panel, left of the chat: this conversation's exchanges with the assistant, kept out of the chat's flow. */
+/** The AI panel, right of the chat and before the manual panel: this conversation's exchanges with the assistant, kept out of the chat's flow. */
 function renderAiPanel() {
   const panel = document.getElementById('ai');
   const app = document.getElementById('app');
