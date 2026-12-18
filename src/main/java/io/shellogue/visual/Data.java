@@ -25,7 +25,10 @@ sealed interface Data {
         }
     }
 
-    record Node(String label, String detail, List<Node> children) { }
+    /** {@code share} (0 to 1, or null) is how big the node is next to its siblings' scale, drawn as a bar by the page. */
+    record Node(String label, String detail, List<Node> children, Double share) {
+        Node(String label, String detail, List<Node> children) { this(label, detail, children, null); }
+    }
 
     record Tree(List<Node> roots) implements Data { }
 

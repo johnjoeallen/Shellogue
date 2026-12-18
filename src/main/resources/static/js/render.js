@@ -105,6 +105,10 @@ export function renderTree(ds) {
       wrap.append(row);
     }
     row.append(h('span', { class: 'tree-label', text: n.label }), h('span', { class: 'tree-detail', text: n.detail }));
+    if (typeof n.share === 'number') { // a size next to its parent's (du): a bar behind the row
+      row.classList.add('has-share');
+      row.style.setProperty('--share', `${Math.round(Math.max(0, Math.min(1, n.share)) * 100)}%`);
+    }
     return wrap;
   };
 

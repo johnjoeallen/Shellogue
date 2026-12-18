@@ -119,6 +119,58 @@ class RecipeTests {
         assertThat(run("free", "total used\nMem: x y\n")).isNull();
     }
 
+    // ---------------------------------------------------------------- du
+
+    private static final String DU = "4.0K\t./src/b\n1.5M\t./src/a dir\n2.0M\t./src\n12K\t./docs\n2.1M\t.\n";
+
+    @Test
+    void duNestsPathsLargestFirstWithShares() {
+        JsonNode ds = run("du -h", DU);
+        assertThat(ds).isNotNull();
+        assertThat(ds.get("kind").asString()).isEqualTo("tree");
+        JsonNode root = ds.get("roots").get(0);
+        assertThat(ds.get("roots").size()).isEqualTo(1);
+        assertThat(root.get("label").asString()).isEqualTo(".");
+        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB");
+        assertThat(root.get("share").asDouble()).isEqualTo(1.0);
+        JsonNode src = root.get("children").get(0);
+        assertThat(src.get("label").asString()).isEqualTo("src");
+        assertThat(root.get("children").get(1).get("label").asString()).isEqualTo("docs");
+        assertThat(src.get("children").get(0).get("label").asString()).as("a path with a space stays whole").isEqualTo("a dir");
+        assertThat(src.get("children").get(0).get("share").asDouble()).isCloseTo(0.75, org.assertj.core.data.Offset.offset(0.001));
+    }
+
+    @Test
+    void duWithoutHReadsKibibyteBlocksAndMFlagMebibytes() {
+        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB");
+        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB");
+        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B");
+    }
+
+    @Test
+    void duSeparateTopLevelPathsAndTotalRow() {
+        JsonNode ds = run("du -shc a b", "1.0M\ta\n3.0M\tb\n4.0M\ttotal\n");
+        assertThat(ds.get("roots")).extracting(r -> r.get("label").asString()).containsExactly("b", "a");
+        assertThat(ds.get("roots").get(1).get("share").asDouble()).isCloseTo(1.0 / 3, org.assertj.core.data.Offset.offset(0.001));
+    }
+
+    @Test
+    void duIsNestedWhateverTheOrderAndSkipsErrorLines() {
+        JsonNode ds = run("du -h /var", "4.0K\t/var/a\ndu: cannot read directory '/var/x': Permission denied\n8.0K\t/var\n");
+        assertThat(ds.get("roots").get(0).get("label").asString()).isEqualTo("/var");
+        assertThat(ds.get("roots").get(0).get("children").size()).isEqualTo(1);
+        JsonNode ok = run("du -h /var | sort -h", "4.0K\t/var/a\n8.0K\t/var\n");
+        assertThat(ok.get("roots").get(0).get("children").get(0).get("label").asString()).isEqualTo("a");
+    }
+
+    @Test
+    void duLeavesTheOutputsItCannotReadAsText() {
+        assertThat(run("du --si -s a", "1.0M\ta\n")).isNull();
+        assertThat(run("du -h --time a", "1.0M\t2024-01-01 10:00\ta\n")).isNull();
+        assertThat(run("du -h", "not a size\tx\n")).isNull();
+        assertThat(run("du -h", "4.0K\ta\n4.0K\ta\n")).as("a path listed twice").isNull();
+    }
+
     // ---------------------------------------------------------------- lsblk
 
     @Test
@@ -360,7 +412,7 @@ class RecipeTests {
         java.nio.file.Files.writeString(dir.resolve("a-uptime.json"), "{\"id\":\"uptime\",\"match\":{\"command\":\"^uptime\"},\"steps\":[{\"table\":{\"columns\":[\"Time\",\"Up\"],\"header\":false}}],\"view\":{\"type\":\"table\"}}");
         java.nio.file.Files.writeString(dir.resolve("df.json"), "{\"id\":\"df\",\"match\":{\"command\":\"^df\"},\"steps\":[{\"table\":{\"columns\":[\"X\"],\"header\":false}}],\"view\":{\"type\":\"table\"}}");
         var registry = new RecipeRegistry(dir.toString());
-        assertThat(registry.ids()).containsExactly("uptime", "df", "free", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
+        assertThat(registry.ids()).containsExactly("uptime", "df", "free", "du", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
         var v = new Visualiser(registry);
         assertThat(v.visualise("df -h", "hello\n").get("columns").get(0).get("name").asString()).as("the site df replaced the shipped one").isEqualTo("X");
 
@@ -370,6 +422,6 @@ class RecipeTests {
 
     @Test
     void theShippedRecipesAreTheOnesWeDocument() {
-        assertThat(new RecipeRegistry("").ids()).containsExactly("df", "free", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
+        assertThat(new RecipeRegistry("").ids()).containsExactly("df", "free", "du", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
     }
 }
