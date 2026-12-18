@@ -89,7 +89,7 @@ public class DemoSandboxService implements SandboxEnsurer {
 
     /** Makes sure this user's sandbox exists and is running, creating or recreating it, and returns its host. */
     public Host provision(AppUser user, String imageKey) {
-        if (!user.enabled() || !user.demo()) throw new IllegalArgumentException("Demo sandboxes are only for demo users.");
+        if (!user.enabled()) throw new IllegalArgumentException("This account cannot use demo sandboxes.");
         if (!images.containsKey(imageKey)) throw new IllegalArgumentException("Unknown image.");
         synchronized (locks.computeIfAbsent(user.id(), k -> new Object())) {
             Host host = hosts.demoHost(hostName(imageKey, user.id()), sandboxHost);
