@@ -29,7 +29,7 @@ Status: Stage 0 draft. Update whenever a stage adds a trust boundary or a new wa
 | Sandbox VM (demo only) | Running rootless Podman sandboxes through one forced command | Anything else; no route out except to Shellogue; disposable and holds nothing of value |
 | Demo sandbox containers | Being a throwaway SSH target | Network egress, other users' sandboxes, the VM's other services; limited CPU, memory and processes |
 | Image hosts on the internet (only when the image proxy is on) | Serving an image when a person clicks Load or types /images | Anything about the person; they see this server's address, never the browser's. The server refuses non-public addresses, checks every redirect and what comes back |
-| AI provider (Stage 9) | Prompts it is given | Credentials, unredacted context, deciding approvals |
+| AI provider (advice only today) | The question, and the recent commands and output the person chose to send, with secrets redacted | Credentials, unredacted context, executing anything or deciding approvals; it only returns text, which the page draws as a document |
 
 ## Compromised web app
 

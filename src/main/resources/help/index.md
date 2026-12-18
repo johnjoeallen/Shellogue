@@ -9,7 +9,7 @@ Type `/help <topic>` for a page on one thing, for example `/help visual`, `/help
 | Start with | What happens |
 | --- | --- |
 | `/` | a Shellogue command such as `/visual` or `/man ls`. Typing `/` on its own lists them. |
-| `?` | a question for the optional AI assistant, if it is enabled |
+| `?` | a question for the AI assistant, if this server has one: `? why is /var full`. It advises; you run anything it suggests. |
 | `\` | the rest runs in the host's shell exactly as written, with no drawing: `\cat README.md` |
 | anything else | runs in the host's shell: `df -h`, `cd /var/log`, `/usr/bin/java -version` |
 
@@ -66,6 +66,6 @@ Turn drawing on with [`/visual`](help:visual). Then `df -h`, `free`, `lsblk -J`,
 | [`/history [text]`](help:history) | Search past commands; open one to see its output, or show it again |
 | [`/clear`](help:clear) | Clear the visible conversation (audit history is kept) |
 | [`/keys`](help:keys) | Manage SSH identities and host profiles |
-| [`/ai`](help:ai) | Enable or disable optional AI assistance |
+| [`/ai`](help:ai) | Choose whether ? questions also send your recent commands and output |
 | [`/wrap`](help:wrap) | Toggle line wrapping |
 | [`/timestamps`](help:timestamps) | Toggle timestamps on output |

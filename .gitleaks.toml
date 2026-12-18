@@ -8,3 +8,15 @@ useDefault = true
 description = "vendored minified xterm.js"
 targetRules = ["generic-api-key"]
 paths = ['''src/main/resources/static/vendor/''']
+
+# The AI redaction tests feed the redactor strings that look like secrets (a PEM block, a bearer header, a password in a
+# URL) because recognising them is what is being tested. They are made up, and only these test files are exempt.
+[[allowlists]]
+description = "fake secrets in the redaction tests"
+paths = ['''src/test/java/io/shellogue/ai/''']
+
+# A throwaway certificate and key for the local HTTPS server the remote-image tests talk to. It protects nothing.
+[[allowlists]]
+description = "throwaway test keystore"
+targetRules = ["pkcs12-file"]
+paths = ['''src/test/resources/image-host\.p12''']
