@@ -102,7 +102,8 @@ export function renderTree(ds) {
       };
       const toggle = () => set(box.hidden);
       button.addEventListener('click', toggle);
-      row.addEventListener('click', (e) => { if (!e.ctrlKey && !e.metaKey && !e.target.closest('button') && !String(window.getSelection()).length) toggle(); // Ctrl+click folds the whole panel });
+      // Ctrl+click is left alone here: it folds the whole panel.
+      row.addEventListener('click', (e) => { if (!e.ctrlKey && !e.metaKey && !e.target.closest('button') && !String(window.getSelection()).length) toggle(); });
       branches.push(set);
       set(depth < openLevels);
       row.append(button);
