@@ -126,6 +126,12 @@ Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`,
 
 `/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/title` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/images` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
 
+### Help: /help
+
+`/help` opens Shellogue's own help in the same panel as `/man` and `/info`, beside the chat: one page covering what you can type, hosts, chats and terminals, visualisation and every command. `/help <topic>` shows one page (`/help visual`, `/help /render`, `/help terminal`); a name that is not a page lists the ones that are. Links between pages open in the panel, and the arrows and Esc work as they do for manual pages. It needs no host, so it works on every conversation, including simulated ones.
+
+The pages are markdown files in `src/main/resources/help/`, one per topic, drawn by the same document renderer as any other markdown (see "Files as documents"). A link to another page is written `[/visual](help:visual)`; a `help:` link can only name a page. A test fails if a slash command has no page or is missing from the full page, or if a link points at a page that does not exist, so the help cannot quietly fall behind the commands.
+
 ### Manual pages: /man and /info
 
 `/man ls`, `/man 5 passwd` and `/info coreutils "ls invocation"` open the host's own manual in a panel beside the conversation, so you can read about a command while you build it. They read from the connected host, so they show what is installed there (and say so if `man` or `info` is not installed). Cross-references are links: `date(1)` opens that page, an Info menu entry or `*note` opens that node, web addresses open in a new tab, and Info's Prev, Up and Next sit above the text. Back and Forward step through what you have read; Esc or the cross closes the panel.

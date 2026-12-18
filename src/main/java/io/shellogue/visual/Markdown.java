@@ -205,7 +205,8 @@ final class Markdown {
             case StrongEmphasis e -> wrap(out, "strong", e, depth);
             case Strikethrough s -> wrap(out, "del", s, depth);
             case Link l -> {
-                String url = safeUrl(l.getDestination());
+                String url = topicLink(l.getDestination()); // help:topic opens a page of Shellogue's own help
+                if (url == null) url = safeUrl(l.getDestination());
                 if (url == null) { // not something we will open: keep the words
                     for (Node c = l.getFirstChild(); c != null; c = c.getNext()) inline(c, depth + 1, out);
                 } else {
@@ -263,6 +264,15 @@ final class Markdown {
             if (sb.length() > 300) break;
         }
         return sb.length() > 300 ? sb.substring(0, 300) : sb.toString();
+    }
+
+    private static final java.util.regex.Pattern HELP_TOPIC = java.util.regex.Pattern.compile("^help:[a-z0-9][a-z0-9-]{0,39}$");
+
+    /** {@code help:topic}: a link to one of Shellogue's own help pages. It names a topic and nothing else, so any document may use it. */
+    static String topicLink(String url) {
+        if (url == null) return null;
+        String u = url.strip();
+        return HELP_TOPIC.matcher(u).matches() ? u : null;
     }
 
     /** The address if it is an absolute http or https one, otherwise null. */

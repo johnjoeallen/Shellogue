@@ -1,6 +1,8 @@
-// The manual panel beside the conversation: /man and /info show a page from the host in a column on the right, with
-// cross-references as links. Everything shown is text from the host, so it is only ever put in the page as text nodes.
+// The help panel beside the conversation: /man and /info show a page from the host in a column on the right, with
+// cross-references as links, and /help shows Shellogue's own help, which is markdown drawn like any other document.
+// Text from the host is only ever put in the page as text nodes.
 import { h, clear } from './dom.js';
+import { renderDocument } from './document.js';
 
 const BACK = [];      // pages visited before the current one
 const FORWARD = [];   // pages stepped back from
@@ -15,6 +17,7 @@ const CACHE_MAX = 40;
 export function mountHelp(options) {
   ctx = options;
   panel = document.getElementById('help');
+  document.addEventListener('shellogue:help', (e) => { if (typeof e.detail === 'string') openHelp({ kind: 'help', topic: e.detail }); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen() && !e.defaultPrevented && !e.target.closest?.('input, textarea')) closeHelp(); });
 }
 
@@ -27,17 +30,32 @@ export function closeHelp() {
   clear(panel);
 }
 
-const key = (r) => JSON.stringify([ctx.conv(), r.kind, r.topic || '', r.section || '', r.manual || '', r.node || '']);
+const key = (r) => JSON.stringify([r.kind === 'help' ? '' : ctx.conv(), r.kind, r.topic || '', r.section || '', r.manual || '', r.node || '']);
 
-/** Show a page. {kind:'man', topic, section?} or {kind:'info', topic} or {kind:'info', manual, node}. */
+/** Show a page. {kind:'man', topic, section?} or {kind:'info', topic} or {kind:'info', manual, node} or {kind:'help', topic}. */
 export async function openHelp(request, { fromHistory = false } = {}) {
   if (!panel || !ctx) return;
   const conv = ctx.conv();
-  if (!conv) return;
+  if (!conv && request.kind !== 'help') return; // a manual comes from the host; Shellogue's own help needs none
   if (!fromHistory && current) { BACK.push(current); FORWARD.length = 0; }
   open();
   show(request, null, 'Loading…');
   let page = cache.get(key(request));
+  if (!page && request.kind === 'help') {
+    try {
+      const r = await fetch(`/api/help/topics/${encodeURIComponent(request.topic)}`, { headers: { Accept: 'application/json' } });
+      const body = await r.json().catch(() => ({}));
+      if (r.ok) {
+        page = { found: true, kind: 'help', title: body.title, dataset: body.dataset };
+        cache.set(key(request), page);
+        if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+      } else {
+        page = { found: false, kind: 'help', note: body.message || `The request failed (${r.status}).`, topics: Array.isArray(body.topics) ? body.topics : [] };
+      }
+    } catch {
+      page = { found: false, kind: 'help', note: 'Could not reach the Shellogue server.', topics: [] };
+    }
+  }
   if (!page) {
     try {
       const cols = Math.max(40, Math.min(160, Math.floor((panel.clientWidth - 40) / 7.6)));
@@ -68,6 +86,7 @@ function step(from, to) {
 }
 
 const toRequest = (to) => {
+  if (to.kind === 'help') return { kind: 'help', topic: to.topic };
   if (to.kind === 'man') return { kind: 'man', topic: to.topic, ...(to.section ? { section: to.section } : {}) };
   return { kind: 'info', manual: to.manual, node: to.node };
 };
@@ -133,7 +152,7 @@ function show(request, page, loading) {
     h('button', { type: 'button', class: 'help-nav', title: 'Forward', text: '→', disabled: FORWARD.length === 0 }),
     h('div', { class: 'help-title' },
       h('strong', { text: title }),
-      h('span', { class: 'help-sub', text: `${request.kind === 'man' ? 'Manual page' : 'Info'}${page && page.host ? ' · ' + page.host : ''}` })),
+      h('span', { class: 'help-sub', text: `${{ man: 'Manual page', info: 'Info', help: 'Shellogue help' }[request.kind]}${page && page.host ? ' · ' + page.host : ''}` })),
     h('button', { type: 'button', class: 'help-nav help-close', title: 'Close (Esc)', 'aria-label': 'Close', text: '×' }));
   const [back, fwd, , close] = head.children;
   back.addEventListener('click', () => step(BACK, FORWARD));
@@ -151,8 +170,20 @@ function show(request, page, loading) {
 
   const body = h('div', { class: 'help-body', tabindex: '0' });
   if (loading) body.append(h('p', { class: 'muted', text: loading }));
-  else if (!page.found) body.append(h('p', { class: 'help-missing', text: page.note || 'Nothing was found.' }));
-  else {
+  else if (!page.found) {
+    body.append(h('p', { class: 'help-missing', text: page.note || 'Nothing was found.' }));
+    if (page.kind === 'help' && page.topics && page.topics.length) { // a name that is not a page: offer the ones that are
+      const list = h('p', { class: 'help-topics' }, 'Pages: ');
+      page.topics.forEach((t, i) => {
+        const a = h('a', { class: 'help-link', href: '#', role: 'link', text: t });
+        a.addEventListener('click', (e) => { e.preventDefault(); openHelp({ kind: 'help', topic: t }); });
+        list.append(i ? ', ' : '', a);
+      });
+      body.append(list);
+    }
+  } else if (page.kind === 'help') {
+    body.append(renderDocument(page.dataset));
+  } else {
     // Info arrives already broken into lines about 80 characters wide and cannot be asked for another width, so it keeps
     // its lines (and scrolls sideways if the panel is narrower); a manual page is formatted for the panel's width.
     const pre = h('pre', { class: 'help-text' + (page.kind === 'info' ? ' keep-lines' : '') });
