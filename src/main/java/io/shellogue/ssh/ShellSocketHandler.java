@@ -36,9 +36,11 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     private final io.shellogue.auth.AuditService audit;
     private final io.shellogue.visual.Visualiser visualiser;
     private final TerminalPrograms terminalPrograms;
+    private final Transcript transcript;
 
     ShellSocketHandler(ShellSessions sessions, CommandPolicy policy, io.shellogue.auth.AuditService audit,
-                       io.shellogue.visual.Visualiser visualiser, TerminalPrograms terminalPrograms) {
+                       io.shellogue.visual.Visualiser visualiser, TerminalPrograms terminalPrograms, Transcript transcript) {
+        this.transcript = transcript;
         this.visualiser = visualiser;
         this.terminalPrograms = terminalPrograms;
         this.sessions = sessions;
@@ -123,6 +125,7 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                             if (dataset != null) end.put("dataset", dataset);
                             if (!tooLong[0]) needsTerminal(cmd, exit, captured.toString(), s, user, ip).ifPresent(n -> end.put("needsTerminal", n));
                             send(out, end);
+                            transcript.recordCommand(UUID.fromString(conv), cmd, captured.toString(), exit, cwd, millis);
                         }
                         });
                     }

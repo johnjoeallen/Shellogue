@@ -26,12 +26,16 @@ public class ShellApiController {
     private final ShellSessions sessions;
     private final io.shellogue.auth.AuditService audit;
     private final CommandPolicy policy;
+    private final Transcript transcript;
+    private final io.shellogue.visual.Visualiser visualiser;
     private final io.shellogue.auth.RateLimiter limiter = new io.shellogue.auth.RateLimiter(60, java.time.Duration.ofMinutes(1));
 
     static final int MAX_TITLE = 80;
 
     ShellApiController(HostService hosts, ConversationRepository conversations, AppUserRepository users, ShellSessions sessions,
-                       io.shellogue.auth.AuditService audit, CommandPolicy policy) {
+                       io.shellogue.auth.AuditService audit, CommandPolicy policy, Transcript transcript, io.shellogue.visual.Visualiser visualiser) {
+        this.transcript = transcript;
+        this.visualiser = visualiser;
         this.hosts = hosts;
         this.conversations = conversations;
         this.users = users;
@@ -145,6 +149,47 @@ public class ShellApiController {
         Conversation c = conversations.save(new Conversation(u.id(), h.id(), account, title));
         audit.record(p.getName(), "chat.create", account + "@" + h.name(), title);
         return ResponseEntity.ok(Map.of("id", c.id().toString(), "title", c.title(), "host", h.name(), "account", account));
+    }
+
+    /**
+     * What was done in this chat before, for showing again after a restart or a new sign-in. Read-only: it is text the page
+     * draws, never a running shell. Commands come back with the dataset a recipe makes of their output, as when they ran.
+     */
+    @GetMapping("/api/conversations/{conversation}/transcript")
+    ResponseEntity<Map<String, Object>> transcript(Principal p, @org.springframework.web.bind.annotation.PathVariable String conversation) {
+        Conversation c = mine(p, conversation);
+        if (c == null) return ResponseEntity.notFound().build();
+        var out = new java.util.ArrayList<Map<String, Object>>();
+        for (Transcript.Entry e : transcript.entries(c.id())) {
+            var m = new java.util.LinkedHashMap<String, Object>();
+            m.put("kind", e.kind());
+            m.put("at", e.at());
+            if ("command".equals(e.kind())) {
+                m.put("cmd", e.command()); m.put("raw", e.output() == null ? "" : e.output()); m.put("truncated", e.truncated());
+                m.put("exit", e.exit()); m.put("cwd", e.cwd()); m.put("ms", e.durationMs());
+                if (!e.truncated()) {
+                    try { m.put("dataset", visualiser.visualise(e.command(), io.shellogue.visual.OutputSanitizer.clean(e.output() == null ? "" : e.output()))); }
+                    catch (RuntimeException ignored) { /* shown as text */ }
+                }
+            } else {
+                m.put("question", e.question()); m.put("text", e.answer());
+                m.put("commands", e.commands() == null || e.commands().isBlank() ? List.of() : List.of(e.commands().split("\n")));
+                try { m.put("dataset", visualiser.visualise("cat answer.md", io.shellogue.visual.OutputSanitizer.clean(e.answer() == null ? "" : e.answer()))); }
+                catch (RuntimeException ignored) { /* shown as text */ }
+            }
+            out.add(m);
+        }
+        return ResponseEntity.ok(Map.of("enabled", transcript.enabled(), "retentionDays", transcript.retentionDays(), "entries", out));
+    }
+
+    /** Forgets what was kept of this chat (the chat itself, and its live shell, are untouched). */
+    @org.springframework.web.bind.annotation.DeleteMapping("/api/conversations/{conversation}/transcript")
+    ResponseEntity<Void> clearTranscript(Principal p, @org.springframework.web.bind.annotation.PathVariable String conversation) {
+        Conversation c = mine(p, conversation);
+        if (c == null) return ResponseEntity.notFound().build();
+        transcript.clear(c.id());
+        audit.record(p.getName(), "chat.history.clear", c.id().toString(), c.title());
+        return ResponseEntity.noContent().build();
     }
 
     public record Title(String title) { }
