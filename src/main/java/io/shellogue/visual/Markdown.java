@@ -45,7 +45,8 @@ import tools.jackson.databind.node.ObjectNode;
  * <ul>
  *   <li>raw HTML is kept only as literal text, and HTML comments are dropped;</li>
  *   <li>a link keeps its address only if it is {@code http} or {@code https}; any other (a {@code javascript:} address, a
- *       relative path) becomes plain text, and an image is never loaded, only named and linked;</li>
+ *       relative path) becomes plain text. An image is never fetched: one embedded as a verified {@code data:} PNG, JPEG, GIF
+ *       or WebP (see {@link DataImage}) is drawn, any other is only named and linked;</li>
  *   <li>size, depth and node count are limited, and exceeding a limit means no result, so the raw text is shown.</li>
  * </ul>
  * The parsing itself is commonmark-java (CommonMark with GitHub tables, strikethrough and task lists).
@@ -216,10 +217,15 @@ final class Markdown {
             }
             case Image i -> {
                 ObjectNode o = out.addObject();
-                o.put("t", "img"); // never fetched: named, and linked if the address is safe
+                o.put("t", "img"); // only an embedded, verified image is drawn; any other is named, and linked if the address is safe
                 o.put("alt", plain(i));
-                String url = safeUrl(i.getDestination());
-                if (url != null) o.put("url", url);
+                String data = DataImage.accept(i.getDestination());
+                if (data != null) {
+                    o.put("data", data);
+                } else {
+                    String url = safeUrl(i.getDestination());
+                    if (url != null) o.put("url", url);
+                }
             }
             case HtmlInline h -> {
                 String literal = h.getLiteral() == null ? "" : h.getLiteral();

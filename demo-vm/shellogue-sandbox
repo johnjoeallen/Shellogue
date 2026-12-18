@@ -120,6 +120,9 @@ cmd_create() {
             --memory="$MEMORY" --memory-swap="$MEMORY" --cpus="$CPUS" --pids-limit="$PIDS" \
             --tmpfs /tmp:rw,nosuid,nodev,size=64m \
             --tmpfs /home/demo:rw,nosuid,nodev,size=64m,mode=0755 \
+            --tmpfs /srv/data:rw,nosuid,nodev,size=48m,mode=0755 \
+            --tmpfs /var/log:rw,nosuid,nodev,size=16m,mode=0755 \
+            --tmpfs /opt/backups:rw,nosuid,nodev,size=32m,mode=0755 \
             --sysctl net.ipv4.ping_group_range="0 2047" \
             -e "DEMO_PUBKEY=$pub" \
             -p "$BIND:$port:2222" \

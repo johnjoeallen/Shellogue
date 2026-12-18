@@ -1,8 +1,10 @@
 // Draws a document dataset (docs/visualisation-recipes.md): the server turns a file's markdown into plain data (headings,
 // paragraphs, lists, code, tables and inline text) and this draws it with fixed components. Every string is inserted as text,
-// never as HTML, and a link is only made for an http or https address (checked again here, in case anything else arrives).
+// never as HTML. A picture is only drawn from a verified data: address, and a link is only made for an http or https address (checked again here, in case anything else arrives).
 import { h } from './dom.js';
 
+// The server checks the bytes of an embedded picture; this only makes sure nothing but a PNG, JPEG, GIF or WebP data address reaches src.
+const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_DEPTH = 60; // the server stops well before this; it only guards the page against anything unexpected
 
 function safeHref(url) {
@@ -31,7 +33,8 @@ function inline(n, depth) {
     case 'del': return h('del', null, kids());
     case 'br': return h('br');
     case 'link': return link(n.url, kids());
-    case 'img': { // never loaded: named, and linked when the address is safe
+    case 'img': { // only an embedded picture the server verified is drawn; anything else is named, and linked when the address is safe
+      if (typeof n.data === 'string' && DATA_IMAGE.test(n.data)) return h('img', { class: 'doc-pic', src: n.data, alt: String(n.alt || ''), loading: 'lazy', decoding: 'async' });
       const label = h('span', { class: 'doc-img' }, '[image] ', String(n.alt || ''));
       return n.url ? link(n.url, [label]) : label;
     }

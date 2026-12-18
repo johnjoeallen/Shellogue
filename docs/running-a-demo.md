@@ -19,7 +19,7 @@ browser ──► Shellogue ──ssh (one forced command)──► sandbox VM �
   `/usr/local/bin/shellogue-sandbox`, which validates its arguments, takes images from its own table and always applies
   the hardened options. Nothing a compromised web app sends can choose a container option.
 - Each container has 256 MB of memory, half a CPU, 128 processes, no capabilities beyond what sshd and sudo need, tmpfs
-  `/tmp` and home, its own user-namespace range, and no network access. At most 20 run at once. They are removed after
+  `/tmp`, home, `/srv/data`, `/var/log` and `/opt/backups`, its own user-namespace range, and no network access. At most 20 run at once. They are removed after
   30 idle minutes (Shellogue) and 4 hours (the VM's own timer), whichever comes first.
 
 ## Build and start the VM

@@ -1,0 +1,11 @@
+host,role,region,cpu_percent,memory_percent,disk_percent,uptime_days,status
+web-01,web,eu-west,34,61,48,112,ok
+web-02,web,eu-west,29,58,52,112,ok
+web-03,web,us-east,71,77,63,41,warning
+api-01,api,eu-west,45,69,35,86,ok
+api-02,api,us-east,88,91,71,9,critical
+db-01,database,eu-west,52,83,74,230,ok
+db-02,database,us-east,48,80,69,230,ok
+cache-01,cache,eu-west,18,42,22,64,ok
+queue-01,queue,eu-west,22,37,41,64,ok
+batch-01,batch,us-east,12,25,88,17,warning

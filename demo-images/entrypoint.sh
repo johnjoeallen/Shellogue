@@ -18,10 +18,23 @@ mkdir -p /run/sshd
 
 # /home/demo is a tmpfs, so it starts empty on every run: put the usual files back.
 cp -a /etc/skel/. /home/demo/ 2>/dev/null || true
+cp /opt/demo-files/* /home/demo/ 2>/dev/null || true
 # Modes are set while root still owns the files: without CAP_FOWNER, root cannot chmod a file owned by someone else.
 install -d -m 700 /home/demo/.ssh
 printf '%s\n' "$key" > /home/demo/.ssh/authorized_keys
 chmod 600 /home/demo/.ssh/authorized_keys
 chown -R demo:demo /home/demo
+
+# A few small filesystems, filled to different levels, so that "df -hl" has something worth drawing. The wrapper mounts
+# them as tmpfs (see demo-vm/shellogue-sandbox); outside it these folders are ordinary ones and are left alone.
+fill() { # <mount point> <file> <megabytes> <owner>
+    grep -q " $1 tmpfs " /proc/mounts || return 0
+    mkdir -p "$(dirname "$2")"
+    dd if=/dev/zero of="$2" bs=1M count="$3" status=none 2>/dev/null || true
+    chown -R "$4" "$1" 2>/dev/null || true
+}
+fill /srv/data /srv/data/orders.db 18 demo:demo
+fill /var/log /var/log/app.log 13 root:root
+fill /opt/backups /opt/backups/db-nightly.tar.gz 29 demo:demo
 
 exec /usr/sbin/sshd -D -e
