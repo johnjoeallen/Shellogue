@@ -1196,18 +1196,8 @@ function renderTerminal(c, view) {
 }
 
 function renderDashboard() {
-  const cards = [['iris', 8, 24], ['fury', 62, 71], ['spitfire', 38, 46], ['tornado', 14, 32]].map(([n, cpu, mem]) => {
-    const down = hostOf(n)?.state !== 'connected';
-    return h('div', { class: 'host-card' + (down ? ' stale' : '') }, h('strong', { text: n }),
-      h('div', { class: 'mini' }, `CPU ${cpu}%`, h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: cpu + '%', background: 'var(--teal)' } }))),
-      h('div', { class: 'mini' }, `Memory ${mem}%`, h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: mem + '%', background: 'var(--blue)' } }))),
-      down ? h('div', { class: 'bad', text: 'Disconnected · data is stale' }) : null);
-  });
   const view = document.getElementById('view');
   clear(view).append(h('div', { class: 'blocks' },
-    h('div', { class: 'card' }, h('h3', { text: 'Infrastructure overview' }), h('div', { class: 'host-cards' }, cards),
-      h('h4', { text: 'CPU history · 5-minute sample (simulated)' }),
-      renderLines([{ values: samplePoints(30, 20, 25), colour: 'var(--teal)' }, { values: samplePoints(30, 45, 25), colour: 'var(--blue)' }])),
     ...state.pins.map((p) => h('div', { class: 'card' }, h('div', { class: 'meta', text: `Pinned · ${p.host}` }), h('h3', { text: p.title }), renderView(p.block))),
     state.pins.length ? null : h('p', { class: 'muted', text: 'Pin output with the pin icon on a panel or /pin to build a dashboard.' })));
 }
