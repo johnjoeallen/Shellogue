@@ -314,6 +314,7 @@ The concept's component layout. The input router sends commands to the SSH sessi
 | --- | --- |
 | [docs/plan.md](docs/plan.md) | The staged build plan, current progress and open questions |
 | [docs/threat-model.md](docs/threat-model.md) | Trust boundaries and what a compromise can reach |
+| [docs/stage-3-access-provisioning.md](docs/stage-3-access-provisioning.md) | Design for access requests, approval, the signer and revoke (proposed) |
 | [docs/adr](docs/adr) | Architecture decisions: stack, credentials, signer, audit log, demo sandboxes, terminal |
 | [docs/visualisation-recipes.md](docs/visualisation-recipes.md) | Writing a recipe, with a worked `ss` example |
 | [docs/running-a-demo.md](docs/running-a-demo.md), [docs/demo-sandboxes.md](docs/demo-sandboxes.md) | Setting up and specifying demo sandboxes |

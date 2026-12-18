@@ -113,6 +113,8 @@ Decide which machines exist and which accounts on them can ever be requested, be
 
 The riskiest component, built before any shell exists so it can be reviewed on its own.
 
+Detailed design: [stage-3-access-provisioning.md](stage-3-access-provisioning.md).
+
 - A separate signer process, running as its own user with no network route from the web app except its own socket. It generates per-user, per-host Ed25519 keys (or acts as an SSH CA issuing short-lived certificates) and never returns private keys.
 - The signer enforces policy itself: it signs only for a grant that carries a cryptographically verifiable approval, so a compromised web app cannot mint access.
 - Approval flow: the user requests access, a different approver reviews the exact request, and approves with a fresh passkey assertion whose challenge is the hash of that request. Production hosts need two approvers.
