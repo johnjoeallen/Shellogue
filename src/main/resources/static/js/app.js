@@ -131,7 +131,7 @@ const handlers = {
   disconnect: (c) => { if (c.live) return note(c, 'Not available yet', 'Live shells end when idle or when an administrator removes your access.'); hostOf(c.host).state = 'disconnected'; note(c, `Disconnected from ${c.host}`, 'Shell state on the host may be lost. History here is kept.'); renderNav(); updateHeader(); },
   sessions: (c) => note(c, 'Conversations', () => h('div', { class: 'help' }, state.conversations.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
-  visual: (c, args) => {
+  visual: (c, args = []) => { // the button on the page calls this with no arguments
     if ((args[0] || '').toLowerCase() === 'reset') return resetViewChoices(c);
     c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); 
   },
@@ -181,7 +181,7 @@ const handlers = {
   },
   clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
   keys: () => { state.view = 'keys'; render(); },
-  ai: (c) => { state.aiEnabled = !state.aiEnabled; note(c, `AI assistance ${state.aiEnabled ? 'enabled' : 'disabled'}`, state.aiEnabled ? 'Simulated assistant. Real deployments disclose exactly what context leaves the application and never send output automatically.' : 'No AI provider is contacted.'); },
+  ai: (c) => { state.aiEnabled = !state.aiEnabled; renderComposer(); note(c, `AI assistance ${state.aiEnabled ? 'enabled' : 'disabled'}`, state.aiEnabled ? 'Simulated assistant. Real deployments disclose exactly what context leaves the application and never send output automatically.' : 'No AI provider is contacted.'); },
   wrap: (c) => { state.wrap = !state.wrap; document.body.classList.toggle('nowrap', !state.wrap); note(c, `Line wrapping ${state.wrap ? 'on' : 'off'}`, ''); },
   timestamps: (c) => { state.timestamps = !state.timestamps; document.body.classList.toggle('no-ts', !state.timestamps); note(c, `Timestamps ${state.timestamps ? 'on' : 'off'}`, ''); },
 };
@@ -1049,8 +1049,9 @@ function renderComposer() {
   const palette = h('div', { id: 'palette', class: 'palette', role: 'listbox', hidden: true });
   const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
   const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
-  const visual = h('button', { class: 'visual-toggle' + (c.visual ? ' on' : ''), title: 'Toggle visualisation (/visual)', onclick: () => { handlers.visual(c); }, text: `Visualisation ${c.visual ? 'ON' : 'OFF'}` });
-  root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, state.aiEnabled ? h('span', { class: 'ok', text: 'AI on' }) : h('span', { class: 'muted', text: 'AI off' })));
+  const visual = h('button', { class: 'visual-toggle' + (c.visual ? ' on' : ''), title: 'Turn visualisation on or off (/visual)', 'aria-pressed': String(!!c.visual), onclick: () => { handlers.visual(c); }, text: `Visualisation ${c.visual ? 'ON' : 'OFF'}` });
+  const ai = h('button', { class: 'visual-toggle ai-toggle' + (state.aiEnabled ? ' on' : ''), title: 'Turn the optional AI assistant on or off (/ai)', 'aria-pressed': String(state.aiEnabled), onclick: () => { handlers.ai(c); }, text: `AI ${state.aiEnabled ? 'on' : 'off'}` });
+  root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, ai));
 
   const items = () => {
     const m = /^\/(\S*)$/.exec(input.value);
