@@ -17,7 +17,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /** The public "try a demo" pages: ask with an email address, then open the emailed link to start. */
 @Controller
-@ConditionalOnProperty(name = {"shellogue.demo.enabled", "shellogue.demo.signup"}, havingValue = "true")
+@ConditionalOnProperty(name = "shellogue.demo.enabled", havingValue = "true")
 class DemoSignupController {
 
     private final DemoSignupService signup;
@@ -35,6 +35,7 @@ class DemoSignupController {
 
     @GetMapping("/demo")
     String page(Model m) {
+        if (!signup.signupEnabled()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
         m.addAttribute("mailEnabled", signup.mailEnabled());
         m.addAttribute("full", signup.full());
         m.addAttribute("minutes", signup.linkMinutes());
@@ -45,6 +46,7 @@ class DemoSignupController {
     /** The same answer every time, whatever the address. */
     @PostMapping("/demo")
     String request(@RequestParam(defaultValue = "") String email, HttpServletRequest req) {
+        if (!signup.signupEnabled()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
         signup.request(email, links.baseUrl(req), ClientIp.of(req));
         return "redirect:/demo?sent";
     }
@@ -70,6 +72,7 @@ class DemoSignupController {
     /** One press sends a fresh link to the address the expired one went to. The answer is always the same page. */
     @PostMapping("/demo/resend")
     String resend(@RequestParam(defaultValue = "") String token, HttpServletRequest req) {
+        if (!signup.signupEnabled()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
         signup.resend(token, links.baseUrl(req), ClientIp.of(req));
         return "redirect:/demo?sent";
     }

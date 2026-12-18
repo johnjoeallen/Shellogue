@@ -36,7 +36,7 @@ import org.springframework.stereotype.Service;
  * </ul>
  */
 @Service
-@ConditionalOnProperty(name = {"shellogue.demo.enabled", "shellogue.demo.signup"}, havingValue = "true")
+@ConditionalOnProperty(name = "shellogue.demo.enabled", havingValue = "true")
 public class DemoSignupService {
 
     private static final Logger log = LoggerFactory.getLogger(DemoSignupService.class);
@@ -48,6 +48,7 @@ public class DemoSignupService {
     private final LoginLinkService links;
     private final Mailer mailer;
     private final AuditService audit;
+    private final boolean signup;
     private final int linkMinutes;
     private final Duration accountLife;
     private final int maxAccounts;
@@ -66,7 +67,9 @@ public class DemoSignupService {
                       @Value("${shellogue.demo.account-hours:24}") int accountHours,
                       @Value("${shellogue.demo.max-accounts:0}") int maxAccounts,
                       @Value("${shellogue.demo.max-requests-per-ip:5}") int maxPerAddress,
-                      @Value("${shellogue.demo.max-mails-per-day:200}") int maxMailsPerDay) {
+                      @Value("${shellogue.demo.max-mails-per-day:200}") int maxMailsPerDay,
+                      @Value("${shellogue.demo.signup:false}") boolean signup) {
+        this.signup = signup;
         this.jdbc = jdbc;
         this.users = users;
         this.accounts = accounts;
@@ -79,6 +82,9 @@ public class DemoSignupService {
         this.perAddress = new RateLimiter(maxPerAddress, Duration.ofHours(1));
         this.perDay = new RateLimiter(maxMailsPerDay, Duration.ofDays(1));
     }
+
+    /** Whether anyone may ask for a demo by email. Links an administrator makes work either way. */
+    public boolean signupEnabled() { return signup; }
 
     public int linkMinutes() { return linkMinutes; }
     public long accountHours() { return accountLife.toHours(); }
@@ -171,20 +177,24 @@ public class DemoSignupService {
     /** Whether the link is good, and for what. Changes nothing. */
     public Lookup lookup(String token) {
         if (token == null || token.isBlank()) return new Lookup(State.UNKNOWN, "");
-        record Row(String email, UUID user, boolean live) { }
-        List<Row> found = jdbc.query("select email, user_id, expires_at > now() from demo_request where token_hash = ?",
-                (rs, i) -> new Row(rs.getString(1), (UUID) rs.getObject(2), rs.getBoolean(3)), hash(token));
+        record Row(String email, UUID user, boolean live, boolean invite) { }
+        List<Row> found = jdbc.query("select email, user_id, expires_at > now(), invite from demo_request where token_hash = ?",
+                (rs, i) -> new Row(rs.getString(1), (UUID) rs.getObject(2), rs.getBoolean(3), rs.getBoolean(4)), hash(token));
         if (found.isEmpty()) return new Lookup(State.UNKNOWN, ""); // never existed, or long since deleted
         Row r = found.get(0);
         if (!r.live()) return new Lookup(State.EXPIRED, r.email());
         if (r.user() == null) return new Lookup(State.NEW, "");
-        return liveDemo(r.user()).isPresent() ? new Lookup(State.RETURNING, "") : new Lookup(State.EXPIRED, r.email());
+        // A link an administrator made counts a demo as running only until it ends, even if it has not been swept away yet.
+        boolean running = r.invite() ? liveDemo(r.user()).filter(u -> u.expiresAt() == null || u.expiresAt().isAfter(Instant.now())).isPresent() : liveDemo(r.user()).isPresent();
+        if (running) return new Lookup(State.RETURNING, "");
+        // The demo is gone. An emailed link goes with it, but a link an administrator made lasts as long as it was made for: it starts a new demo.
+        return r.invite() ? new Lookup(State.NEW, "") : new Lookup(State.EXPIRED, r.email());
     }
 
     /** Sends another link to the address an expired link went to. Same limits as asking from scratch; nothing is revealed. */
     public void resend(String token, String baseUrl, String ip) {
         Lookup l = lookup(token);
-        if (l.state() != State.EXPIRED) return;
+        if (l.state() != State.EXPIRED || l.email().isBlank()) return; // a link an administrator made has no address to send to
         request(l.email(), baseUrl, ip);
     }
 
@@ -206,25 +216,39 @@ public class DemoSignupService {
     public Optional<AppUser> activate(String token, String ip) {
         if (token == null || token.isBlank()) return Optional.empty();
         String hash = hash(token);
+        recycleIfDemoEnded(hash);
         List<String> first = jdbc.queryForList("update demo_request set used_at = now() where token_hash = ? and used_at is null and expires_at > now() returning email",
                 String.class, hash);
         if (first.isEmpty()) return again(hash, ip);
         String email = first.get(0);
+        boolean invite = email.isBlank(); // made by an administrator: there is no address
         if (full()) {
             jdbc.update("update demo_request set used_at = null where token_hash = ?", hash); // not their fault: the link stays good
             audit.recordQuietly(email, "demo.activate.refused", "", "demo accounts are at capacity", ip);
             return Optional.empty();
         }
         try {
-            AppUser u = accounts.createSelfServiceDemo(email, Instant.now().plus(accountLife));
-            // From now on the link belongs to this account and ends with it.
-            jdbc.update("update demo_request set user_id = ?, expires_at = ? where token_hash = ?", u.id(), java.sql.Timestamp.from(u.expiresAt()), hash);
+            AppUser u = invite ? accounts.createInviteDemo(Instant.now().plus(accountLife)) : accounts.createSelfServiceDemo(email, Instant.now().plus(accountLife));
+            // From now on the link belongs to this account. An emailed link ends with it; one an administrator made keeps its own end date.
+            if (invite) jdbc.update("update demo_request set user_id = ? where token_hash = ?", u.id(), hash);
+            else jdbc.update("update demo_request set user_id = ?, expires_at = ? where token_hash = ?", u.id(), java.sql.Timestamp.from(u.expiresAt()), hash);
             audit.recordQuietly(u.username(), "demo.activate", "", "expires " + u.expiresAt(), ip);
             return Optional.of(u);
         } catch (IllegalArgumentException e) {
             audit.recordQuietly(email, "demo.activate.refused", "", e.getMessage(), ip);
             return Optional.empty();
         }
+    }
+
+    /**
+     * A link an administrator made whose demo has ended but which is still good becomes unused again, so the next press starts a
+     * new demo. One statement, so two presses at once cannot both do it.
+     */
+    private void recycleIfDemoEnded(String hash) {
+        jdbc.update("""
+                update demo_request r set used_at = null, user_id = null
+                where r.token_hash = ? and r.invite and r.revoked_at is null and r.expires_at > now() and r.user_id is not null
+                  and not exists (select 1 from app_user u where u.id = r.user_id and u.enabled and u.expires_at > now())""", hash);
     }
 
     /** A link that has started a demo that is still running. */
@@ -235,6 +259,54 @@ public class DemoSignupService {
         Optional<AppUser> u = liveDemo(owner.get(0));
         u.ifPresent(x -> audit.recordQuietly(x.username(), "demo.link.reused", "", "signed in again with the demo link", ip));
         return u;
+    }
+
+    /** One link an administrator made, as the administrator sees it. The link itself is never kept, only its hash. */
+    public record Invite(UUID id, String note, String createdBy, Instant createdAt, String status, Instant until, String demoUser, boolean active) { }
+
+    /**
+     * Makes a link to send to anyone, good for {@code days}. The first press starts a demo; later presses sign in to that same demo
+     * while it runs, so whoever has the link can go back to it, and start a new one if it has ended. Returns the link, shown once.
+     */
+    public String createInvite(String admin, String note, int days, String baseUrl, String ip) {
+        int valid = Math.min(Math.max(days, 1), 30);
+        String clean = note == null ? "" : note.strip().replaceAll("\\s+", " ");
+        if (clean.length() > 80) clean = clean.substring(0, 80);
+        String token = newToken();
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into demo_request (id, email, token_hash, expires_at, invite, note, created_by) values (?, '', ?, now() + (? * interval '1 day'), true, ?, ?)",
+                id, hash(token), valid, clean, admin);
+        audit.recordQuietly(admin, "demo.invite.create", id.toString(), "good for " + valid + " days", ip);
+        return baseUrl + "/demo/activate?token=" + token;
+    }
+
+    /** The links administrators made, newest first. */
+    public List<Invite> invites() {
+        return jdbc.query("""
+                select r.id, r.note, r.created_by, r.created_at, r.expires_at, r.revoked_at, r.user_id,
+                       u.username, u.expires_at, u.enabled, r.expires_at > now()
+                from demo_request r left join app_user u on u.id = r.user_id
+                where r.invite order by r.created_at desc limit 100""", (rs, i) -> {
+            Instant ends = rs.getTimestamp(9) == null ? null : rs.getTimestamp(9).toInstant();
+            boolean demoLive = rs.getObject(7) != null && rs.getBoolean(10) && ends != null && ends.isAfter(Instant.now());
+            boolean linkLive = rs.getBoolean(11);
+            String status;
+            boolean active = false;
+            if (rs.getTimestamp(6) != null) status = "Revoked";
+            else if (!linkLive) status = rs.getObject(7) == null ? "Expired unused" : "Link expired";
+            else if (rs.getObject(7) == null) { status = "Waiting to be used"; active = true; }
+            else if (demoLive) { status = "Demo running"; active = true; }
+            else { status = "Demo ended; the link starts a new one"; active = true; }
+            Instant until = rs.getTimestamp(6) != null ? null : rs.getTimestamp(5).toInstant(); // the link's own end date
+            return new Invite((UUID) rs.getObject(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant(), status, until, rs.getString(8), active);
+        });
+    }
+
+    /** Stops the link working. A demo it already started runs to its end, but the link cannot start another. */
+    public boolean revokeInvite(UUID id, String admin, String ip) {
+        int n = jdbc.update("update demo_request set expires_at = now(), revoked_at = now() where id = ? and invite and revoked_at is null", id);
+        if (n > 0) audit.recordQuietly(admin, "demo.invite.revoke", id.toString(), "", ip);
+        return n > 0;
     }
 
     @Scheduled(fixedDelayString = "PT1H")

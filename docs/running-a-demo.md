@@ -110,6 +110,16 @@ per hour, a daily cap on mail sent overall, and an optional cap on live demo acc
 in the audit log (`demo.request.*`, `demo.activate`, `demo.expire`). The sandbox cap and the idle reaper still apply, so
 a demo user cannot hold more than a few machines or keep one idle.
 
+## Demo links to send to anyone
+
+An administrator can make a link on the Users page (Demo links) and send it however they like. It needs `SHELLOGUE_DEMO_ENABLED=true` but **not** public signup or email: the pages that ask for a demo by address stay closed (404) while `SHELLOGUE_DEMO_SIGNUP` is off.
+
+- **One person per link.** The first press of "Start my demo" (opening the link only shows the button, so chat and mail scanners cannot start a demo) creates a demo account with the usual 24 hours, sandboxes and AI allowance, and signs them in. The account has a placeholder address (`demo-xxxx@invite.invalid`) that can never receive mail.
+- **Going back.** Pressing the same link again signs in to that same demo while it runs, without extending it. If the demo has ended but the link is still good, the next press starts a new one.
+- **The link's own life.** The administrator picks 1 to 30 days (7 by default). After that, or once revoked, the link does nothing and says to ask whoever sent it; there is no address to email a new one to. Revoking leaves a demo that is already running alone.
+- **Safe to keep.** Only a hash of the link is stored, so it is shown once, when it is made. The list shows who each link was made for (your note, visible only to administrators), its state and the demo account it started. Making and revoking are audited (`demo.invite.create`, `demo.invite.revoke`), without the link or the note.
+- The cap on live demo accounts and the sandbox limits still apply; a link never overrides them.
+
 ## Adding a distribution
 
 1. Add `key=base-image` to `IMAGES` in `demo-images/build.sh`.
