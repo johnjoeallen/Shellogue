@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,6 +63,8 @@ class AiApiTests {
         r.add("spring.datasource.password", POSTGRES::getPassword);
         r.add("shellogue.ai.api-key", () -> "test-key-123");
         r.add("shellogue.ai.base-url", () -> provider.baseUrl());
+        r.add("shellogue.ai.model", () -> "test-model");
+        r.add("shellogue.ai.timeout", () -> "2s");
         r.add("shellogue.ai.demo-limit", () -> "3");
         r.add("shellogue.ai.requests-per-hour", () -> "1000");
     }
@@ -71,7 +74,7 @@ class AiApiTests {
     @Autowired JdbcTemplate jdbc;
 
     @BeforeEach
-    void reset() { provider.seen.clear(); provider.status.set(200); provider.delayMillis = 0; }
+    void reset() { provider.answer = FakeProvider.DEFAULT_ANSWER; provider.stallAfterChunks = -1; provider.seen.clear(); provider.status.set(200); provider.headerDelayMillis = 0; provider.chunkDelayMillis = 0; provider.plainJson = false; provider.emptyStream = false; }
 
     private MockHttpSession signedIn(boolean demo) throws Exception {
         String name = "ai-" + UUID.randomUUID().toString().substring(0, 8);
@@ -87,6 +90,35 @@ class AiApiTests {
 
     private static String body(String question, boolean shell, List<Map<String, Object>> history, List<Map<String, String>> chat) throws Exception {
         return JSON.writeValueAsString(Map.of("question", question, "shell", shell, "host", "web-1", "history", history, "chat", chat));
+    }
+
+    record Event(String name, tools.jackson.databind.JsonNode data) { }
+
+    /** The events of a streamed answer, in order. Comment lines (keep-alives) are skipped. */
+    static List<Event> events(String sse) throws Exception {
+        List<Event> out = new java.util.ArrayList<>();
+        for (String block : sse.split("\n\n")) {
+            String name = null, data = null;
+            for (String line : block.split("\n")) {
+                if (line.startsWith("event: ")) name = line.substring(7);
+                else if (line.startsWith("data: ")) data = line.substring(6);
+            }
+            if (name != null && data != null) out.add(new Event(name, JSON.readTree(data)));
+        }
+        return out;
+    }
+
+    private String stream(MockHttpSession me, String body) throws Exception {
+        return mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(content().contentTypeCompatibleWith("text/event-stream"))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** The final event, which must be a {@code done}. */
+    private tools.jackson.databind.JsonNode done(MockHttpSession me, String body) throws Exception {
+        List<Event> ev = events(stream(me, body));
+        assertThat(ev.get(ev.size() - 1).name()).as(ev.toString()).isEqualTo("done");
+        return ev.get(ev.size() - 1).data();
     }
 
     private static final List<Map<String, Object>> HISTORY = List.of(
@@ -106,7 +138,7 @@ class AiApiTests {
     void statusSaysItIsAvailableAndWhereQuestionsGoButNeverTheKey() throws Exception {
         MockHttpSession me = signedIn(false);
         String json = mvc.perform(get("/api/ai").session(me)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.available").value(true)).andExpect(jsonPath("$.model").value("deepseek-chat"))
+                .andExpect(jsonPath("$.available").value(true)).andExpect(jsonPath("$.model").value("test-model"))
                 .andExpect(jsonPath("$.endpoint").value("127.0.0.1:" + provider.server.getAddress().getPort()))
                 .andExpect(jsonPath("$.remaining").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
@@ -116,14 +148,21 @@ class AiApiTests {
     @Test
     void aQuestionWithContextSendsTheRedactedCommandsAndGetsADocumentAndCommandsBack() throws Exception {
         MockHttpSession me = signedIn(false);
-        String json = mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("why is the disk full?", true, HISTORY)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.dataset.kind").value("document"))
-                .andExpect(jsonPath("$.commands[0]").value("df -h /var"))
-                .andExpect(jsonPath("$.sent.shell").value(true)).andExpect(jsonPath("$.sent.commands").value(2)).andExpect(jsonPath("$.sent.exchanges").value(0))
-                .andExpect(jsonPath("$.provider.model").value("deepseek-chat"))
-                .andReturn().getResponse().getContentAsString();
-        assertThat(json).doesNotContain("test-key-123");
+        String raw = stream(me, body("why is the disk full?", true, HISTORY));
+        assertThat(raw).doesNotContain("test-key-123");
+        List<Event> ev = events(raw);
+        assertThat(ev.get(0).name()).isEqualTo("start");
+        assertThat(ev.get(0).data().at("/sent/shell").asBoolean()).isTrue();
+        assertThat(ev.stream().filter(e -> e.name().equals("delta")).count()).as("the answer arrives in pieces").isGreaterThan(1);
+        var done = ev.get(ev.size() - 1);
+        assertThat(done.name()).isEqualTo("done");
+        assertThat(done.data().at("/dataset/kind").asString()).isEqualTo("document");
+        assertThat(done.data().at("/commands/0").asString()).isEqualTo("df -h /var");
+        assertThat(done.data().at("/sent/commands").asInt()).isEqualTo(2);
+        assertThat(done.data().at("/sent/exchanges").asInt()).isZero();
+        assertThat(done.data().at("/provider/model").asString()).isEqualTo("test-model");
+        String joined = ev.stream().filter(e -> e.name().equals("delta")).map(e -> e.data().get("text").asString()).collect(java.util.stream.Collectors.joining());
+        assertThat(joined).as("the pieces add up to the whole answer").isEqualTo(done.data().get("text").asString());
         assertThat(provider.seen).hasSize(1);
         FakeProvider.Seen s = provider.seen.get(0);
         assertThat(s.authorization()).isEqualTo("Bearer test-key-123");
@@ -134,8 +173,9 @@ class AiApiTests {
     @Test
     void withoutContextOnlyTheQuestionIsSent() throws Exception {
         MockHttpSession me = signedIn(false);
-        mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("what does chmod 755 mean?", false, HISTORY)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.sent.shell").value(false)).andExpect(jsonPath("$.sent.commands").value(0));
+        var done = done(me, body("what does chmod 755 mean?", false, HISTORY));
+        assertThat(done.at("/sent/shell").asBoolean()).isFalse();
+        assertThat(done.at("/sent/commands").asInt()).isZero();
         String sent = provider.seen.get(0).body();
         assertThat(sent).contains("what does chmod 755 mean?").doesNotContain("df -h", "du -sh", "hunter2", "<context host", "web-1");
     }
@@ -148,8 +188,9 @@ class AiApiTests {
                 Map.of("question", "my DB_PASSWORD=hunter2 fails", "answer", "check the file"));
         for (boolean shell : new boolean[] {false, true}) {
             provider.seen.clear();
-            mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("and /home?", shell, HISTORY, chat)))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.sent.exchanges").value(2)).andExpect(jsonPath("$.sent.shell").value(shell));
+            var done = done(me, body("and /home?", shell, HISTORY, chat));
+            assertThat(done.at("/sent/exchanges").asInt()).isEqualTo(2);
+            assertThat(done.at("/sent/shell").asBoolean()).isEqualTo(shell);
             var messages = JSON.readTree(provider.seen.get(0).body()).get("messages");
             assertThat(messages.size()).isEqualTo(6); // system, two earlier exchanges, the new question
             assertThat(messages.get(1).get("role").asString()).isEqualTo("user");
@@ -172,9 +213,11 @@ class AiApiTests {
     void aProviderFailureIsFriendlyAndLeaksNothing() throws Exception {
         MockHttpSession me = signedIn(false);
         provider.status.set(401);
-        String json = mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("hi", false, List.of())))
-                .andExpect(status().isBadGateway()).andReturn().getResponse().getContentAsString();
-        assertThat(json).contains("refused the server's key").doesNotContain("test-key-123", "leaky", "sk-");
+        String raw = stream(me, body("hi", false, List.of()));
+        List<Event> ev = events(raw);
+        assertThat(ev.get(ev.size() - 1).name()).isEqualTo("error");
+        assertThat(ev.get(ev.size() - 1).data().get("message").asString()).contains("refused the server's key");
+        assertThat(raw).doesNotContain("test-key-123", "leaky", "sk-");
     }
 
     @Test
@@ -182,12 +225,11 @@ class AiApiTests {
         MockHttpSession me = signedIn(true);
         mvc.perform(get("/api/ai").session(me)).andExpect(jsonPath("$.demoLimit").value(3)).andExpect(jsonPath("$.remaining").value(3));
         provider.status.set(500); // a question that fails is refunded
-        mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("one", false, List.of()))).andExpect(status().isBadGateway());
+        assertThat(events(stream(me, body("one", false, List.of()))).get(1).name()).isEqualTo("error");
         mvc.perform(get("/api/ai").session(me)).andExpect(jsonPath("$.remaining").value(3));
         provider.status.set(200);
         for (int left = 2; left >= 0; left--) {
-            mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("q", false, List.of())))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.remaining").value(left));
+            assertThat(done(me, body("q", false, List.of())).get("remaining").asInt()).isEqualTo(left);
         }
         int calls = provider.seen.size();
         mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("one too many", false, List.of())))
@@ -200,17 +242,47 @@ class AiApiTests {
     void theAllowanceBelongsToTheAccountSoAnotherDemoAccountIsUnaffected() throws Exception {
         MockHttpSession a = signedIn(true);
         MockHttpSession b = signedIn(true);
-        for (int i = 0; i < 3; i++) mvc.perform(post("/api/ai").session(a).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("q", false, List.of()))).andExpect(status().isOk());
+        for (int i = 0; i < 3; i++) done(a, body("q", false, List.of()));
         mvc.perform(post("/api/ai").session(a).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("q", false, List.of()))).andExpect(status().isTooManyRequests());
-        mvc.perform(post("/api/ai").session(b).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("q", false, List.of()))).andExpect(status().isOk());
+        done(b, body("q", false, List.of()));
     }
 
     @Test
     void theAuditRecordsThatAQuestionWasAskedAndNeverWhatItSaid() throws Exception {
         MockHttpSession me = signedIn(false);
-        mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("my secret question text", true, HISTORY))).andExpect(status().isOk());
+        done(me, body("my secret question text", true, HISTORY));
         List<String> rows = jdbc.queryForList("select detail from audit_event where action = 'ai.ask'", String.class);
         assertThat(rows).isNotEmpty();
         assertThat(String.join("\n", rows)).contains("shell 2 commands", "chat 0 earlier").doesNotContain("secret question", "df -h", "hunter2");
+    }
+
+    @Test
+    void aStalledServiceEndsAsAnErrorEventAfterWhatHadArrivedNotAHungConnection() throws Exception {
+        MockHttpSession me = signedIn(false);
+        provider.answer = "x".repeat(70);
+        provider.stallAfterChunks = 3;
+        provider.stallMillis = 8000;
+        long started = System.nanoTime();
+        List<Event> ev;
+        try {
+            ev = events(stream(me, body("hi", false, List.of())));
+        } finally {
+            provider.stallAfterChunks = -1;
+        }
+        assertThat(ev.get(ev.size() - 1).name()).isEqualTo("error");
+        assertThat(ev.get(ev.size() - 1).data().get("kind").asString()).isEqualTo("timeout");
+        assertThat(ev.stream().filter(e -> e.name().equals("delta")).count()).isEqualTo(3);
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(7));
+    }
+
+    @Test
+    void aServiceThatNeverStartsAnsweringEndsAsAnErrorEvent() throws Exception {
+        MockHttpSession me = signedIn(false);
+        provider.headerDelayMillis = 4000;
+        mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("hi", false, List.of())))
+                .andExpect(status().isOk()).andExpect(result -> {
+                    List<Event> ev = events(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+                    assertThat(ev.get(ev.size() - 1).name()).isEqualTo("error");
+                });
     }
 }

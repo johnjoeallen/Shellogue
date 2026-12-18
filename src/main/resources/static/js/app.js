@@ -147,20 +147,81 @@ async function runAi(conv, question) {
   renderAiPanel();
   try {
     const r = await fetch('/api/ai', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ question, shell: state.aiShell, host: conv.host, chat: earlier, history: state.aiShell ? aiHistory(conv) : [] }) });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) {
+    if (!r.ok) { // refused before anything was asked: a plain JSON error
+      const body = await r.json().catch(() => ({}));
       entry.status = 'error';
       entry.message = body.message || `The request failed (${r.status}).`;
     } else {
-      entry.status = 'done';
-      entry.answer = body;
-      if (typeof body.remaining === 'number' && state.ai) state.ai.remaining = body.remaining;
+      await readAnswer(r, entry);
     }
-  } catch {
+  } catch (e) {
+    // The connection to Shellogue itself failed: say how far it got, and keep what had already arrived.
+    console.warn('AI request failed', e);
     entry.status = 'error';
-    entry.message = 'Could not reach the Shellogue server.';
+    entry.message = entry.partial
+      ? `The connection to Shellogue dropped after ${entry.partial.length} characters of the answer.`
+      : 'Could not reach the Shellogue server.';
   }
   renderAiPanel();
+}
+
+/** Redraw the AI panel at most once a frame, however many pieces of an answer arrive. */
+let aiRedraw = 0;
+function scheduleAiRender() {
+  if (aiRedraw) return;
+  aiRedraw = requestAnimationFrame(() => { aiRedraw = 0; renderAiPanel(); });
+}
+
+/**
+ * Read an answer as it is written: server-sent events (start, delta, done, error). The text so far is shown as plain text
+ * while it arrives and drawn as a document when it is complete, so nothing a model writes is ever treated as markup.
+ */
+async function readAnswer(response, entry) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const handle = (name, data) => {
+    if (name === 'start') {
+      entry.status = 'writing';
+      entry.sent = data.sent;
+      entry.provider = data.provider;
+    } else if (name === 'delta') {
+      entry.partial = (entry.partial || '') + data.text;
+      scheduleAiRender();
+    } else if (name === 'done') {
+      entry.status = 'done';
+      entry.answer = data;
+      if (typeof data.remaining === 'number' && state.ai) state.ai.remaining = data.remaining;
+    } else if (name === 'error') {
+      entry.status = 'error';
+      entry.message = data.message || 'The AI service could not answer.';
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      let name = null;
+      let data = null;
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event: ')) name = line.slice(7);
+        else if (line.startsWith('data: ')) data = line.slice(6);
+      }
+      if (name && data) {
+        try { handle(name, JSON.parse(data)); } catch (e) { console.warn('AI event unreadable', name, e); }
+      }
+    }
+  }
+  if (entry.status === 'thinking' || entry.status === 'writing') { // the stream ended without a verdict
+    entry.status = 'error';
+    entry.message = entry.partial
+      ? `The answer stopped after ${entry.partial.length} characters: the connection ended early.`
+      : 'The connection ended before any answer arrived.';
+  }
 }
 
 /** Put a suggested command in the command box. It is not run: the person reads it and presses Enter. */
@@ -193,6 +254,7 @@ async function copyText(text) {
 function runSuggested(conv, command) {
   if (!state.conversations.includes(conv)) return;
   if (conv !== active() || state.view !== 'conversation') openConversation(conv.id);
+  rememberCommand(command); // a command run from a suggestion is recalled with the up arrow like one that was typed
   runShell(conv, command, false, true);
 }
 
@@ -241,8 +303,14 @@ function aiEntry(conv, e) {
     card.append(h('p', { class: 'muted', text: 'Thinking…' }));
     return wrap;
   }
+  if (e.status === 'writing') {
+    card.append(e.partial ? h('pre', { class: 'raw ai-partial', text: e.partial }) : h('p', { class: 'muted', text: 'Thinking…' }));
+    if (e.partial) card.append(h('p', { class: 'muted', text: 'Writing…' }));
+    return wrap;
+  }
   if (e.status === 'error') {
     card.classList.add('card-error');
+    if (e.partial) card.append(h('pre', { class: 'raw ai-partial', text: e.partial }));
     card.append(h('p', { text: e.message }));
     return wrap;
   }
@@ -279,6 +347,9 @@ function renderAiPanel() {
   if (!show) { panel.replaceChildren(); return; }
   const thread = aiThread(conv);
   const level = !state.aiOn ? 'off' : state.aiShell ? 'chat + shell' : 'chat only';
+  const before = panel.querySelector('.ai-body');
+  const stick = !before || before.scrollHeight - before.scrollTop - before.clientHeight < 60; // follow the answer unless the person scrolled up
+  const keep = before ? before.scrollTop : 0;
   const body = h('div', { class: 'ai-body', tabindex: '0' });
   if (!thread.length) {
     body.append(h('p', { class: 'muted', text: 'Ask with a ? in the command box, for example ? why is the disk almost full. The answers appear here, beside the chat, so the chat keeps only your commands and their output.' }));
@@ -291,7 +362,7 @@ function renderAiPanel() {
       h('button', { class: 'help-nav', text: 'Clear', title: 'Forget this conversation with the assistant', disabled: !thread.length, onclick: () => { conv.aiThread = []; renderAiPanel(); } }),
       h('button', { class: 'help-nav help-close', text: '×', title: 'Close the panel (/ai panel opens it again)', 'aria-label': 'Close the AI panel', onclick: () => { state.aiPanel = false; renderAiPanel(); } })),
     body);
-  body.scrollTop = body.scrollHeight;
+  body.scrollTop = stick ? body.scrollHeight : keep;
 }
 
 // ---------- slash commands ----------
@@ -1262,8 +1333,11 @@ function renderComposer() {
   // Up/Down walk the commands sent in this browser tab (like a shell); your unsent text is kept as the draft.
   let cursor = commandHistory().length; // "one past the newest" means the draft you are typing
   let draft = '';
+  let known = cursor; // how long the history was when the cursor last moved
   const recall = (delta) => {
     const history = commandHistory();
+    // A command run from an AI suggestion is added without Enter being pressed here: if the cursor was at the end, keep it there.
+    if (history.length !== known) { if (cursor === known) cursor = history.length; known = history.length; }
     if (cursor === history.length) draft = input.value;
     cursor = Math.min(Math.max(cursor + delta, 0), history.length);
     input.value = cursor === history.length ? draft : history[cursor];
@@ -1274,6 +1348,7 @@ function renderComposer() {
     const text = input.value;
     if (text.trim()) rememberCommand(text);
     cursor = commandHistory().length;
+    known = cursor;
     draft = '';
     input.value = '';
     drawPalette();

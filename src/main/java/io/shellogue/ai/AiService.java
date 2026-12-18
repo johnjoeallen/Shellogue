@@ -74,9 +74,10 @@ public class AiService {
     @Autowired
     public AiService(JdbcTemplate jdbc, AppUserRepository users,
                      @Value("${shellogue.ai.api-key:}") String key,
-                     @Value("${shellogue.ai.base-url:https://api.deepseek.com}") String baseUrl,
-                     @Value("${shellogue.ai.model:deepseek-chat}") String model,
-                     @Value("${shellogue.ai.timeout:60s}") Duration timeout,
+                     @Value("${shellogue.ai.base-url:}") String baseUrl,
+                     @Value("${shellogue.ai.model:}") String model,
+                     @Value("${shellogue.ai.timeout:60s}") Duration idle,
+                     @Value("${shellogue.ai.max-duration:180s}") Duration maxDuration,
                      @Value("${shellogue.ai.temperature:0.2}") double temperature,
                      @Value("${shellogue.ai.max-tokens:1024}") int maxTokens,
                      @Value("${shellogue.ai.max-context-bytes:8192}") int maxContextBytes,
@@ -86,8 +87,23 @@ public class AiService {
                      @Value("${shellogue.ai.demo-limit:50}") int demoLimit,
                      @Value("${shellogue.ai.requests-per-hour:30}") int perHour,
                      @Value("${shellogue.ai.concurrency:4}") int concurrency) {
-        this(jdbc, users, key == null || key.isBlank() ? null : new OpenAiCompatibleProvider(baseUrl, key.strip(), model, timeout, temperature, maxTokens),
+        this(jdbc, users, providerFor(key, baseUrl, model, idle, maxDuration, temperature, maxTokens),
                 maxContextBytes, maxExchanges, maxChatBytes, maxQuestion, demoLimit, new RateLimiter(perHour, Duration.ofHours(1)), concurrency);
+    }
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AiService.class);
+
+    /** The assistant exists when the server has a key and says where to send questions and which model to use; nothing is assumed. */
+    private static AiProvider providerFor(String key, String baseUrl, String model, Duration idle, Duration maxDuration, double temperature, int maxTokens) {
+        boolean hasKey = key != null && !key.isBlank();
+        boolean hasAddress = baseUrl != null && !baseUrl.isBlank();
+        boolean hasModel = model != null && !model.isBlank();
+        if (!hasKey) return null;
+        if (!hasAddress || !hasModel) {
+            log.warn("The AI key is set but the assistant is off: set SHELLOGUE_AI_BASE_URL and SHELLOGUE_AI_MODEL as well.");
+            return null;
+        }
+        return new OpenAiCompatibleProvider(baseUrl.strip(), key.strip(), model.strip(), idle, maxDuration, temperature, maxTokens);
     }
 
     AiService(JdbcTemplate jdbc, AppUserRepository users, AiProvider provider, int maxContextBytes, int maxExchanges, int maxChatBytes,
@@ -113,10 +129,23 @@ public class AiService {
 
     public int demoLimit() { return demoLimit; }
 
+    /** Told what is happening as a question is answered. */
+    public interface Listener {
+        /** Everything has been checked and the question is about to go to the service. Called once, before any {@link #delta}. */
+        default void sending(Sent sent, String endpoint, String model) { }
+
+        /** A piece of the answer, as it is written. */
+        default void delta(String text) { }
+    }
+
+    public Answer ask(String username, boolean shell, String host, String question, List<Exchange> chat, List<Turn> turns) throws AiFailure {
+        return ask(username, shell, host, question, chat, turns, new Listener() { });
+    }
+
     /**
      * @param shell whether the recent shell commands and their output go with the question; the earlier exchanges always do
      */
-    public Answer ask(String username, boolean shell, String host, String question, List<Exchange> chat, List<Turn> turns) throws AiFailure {
+    public Answer ask(String username, boolean shell, String host, String question, List<Exchange> chat, List<Turn> turns, Listener listener) throws AiFailure {
         if (provider == null) throw new AiFailure(AiFailure.Kind.NOT_CONFIGURED, "The AI assistant is not set up on this server.");
         String q = question == null ? "" : question.strip();
         if (q.isEmpty()) throw new AiFailure(AiFailure.Kind.BAD_REQUEST, "Type a question after the ?.");
@@ -143,7 +172,8 @@ public class AiService {
                 messages.add(new AiProvider.Message("assistant", e.answer()));
             }
             messages.add(new AiProvider.Message("user", prompt(q, shell, host, ctx.text())));
-            String reply = provider.complete(messages);
+            listener.sending(new Sent(earlier.size(), shell, ctx.commands(), ctx.bytes()), provider.endpoint(), provider.model());
+            String reply = provider.stream(messages, listener::delta);
             String text = reply.strip();
             if (text.length() > MAX_ANSWER) text = text.substring(0, MAX_ANSWER) + "\n\n[the answer was cut off]";
             return new Answer(text, commandsIn(text), new Sent(earlier.size(), shell, ctx.commands(), ctx.bytes()), provider.endpoint(), provider.model(),
