@@ -81,6 +81,7 @@ class DemoSandboxTests {
     @Autowired HostService hosts;
     @Autowired SshConnector connector;
     @Autowired AccountService accounts;
+    @Autowired io.shellogue.auth.AppUserRepository users;
     @Autowired JdbcTemplate jdbc;
 
     AppUser demoUser;
@@ -132,10 +133,33 @@ class DemoSandboxTests {
     }
 
     @Test
-    void onlyDemoUsersGetSandboxes() {
-        assertThatThrownBy(() -> demo.provision(normalUser, "debian13")).isInstanceOf(IllegalArgumentException.class);
+    void unknownImagesAndDisabledAccountsGetNoSandbox() {
         assertThatThrownBy(() -> demo.provision(demoUser, "alpine")).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown image");
+        jdbc.update("update app_user set enabled = false where id = ?", normalUser.id());
+        AppUser disabled = users.findById(normalUser.id()).orElseThrow();
+        assertThatThrownBy(() -> demo.provision(disabled, "debian13")).isInstanceOf(IllegalArgumentException.class);
         assertThat(control.commands).isEmpty();
+    }
+
+    @Test
+    void aRegisteredUserCanHaveASandboxOfTheirOwn() {
+        Host h = demo.provision(normalUser, "debian13");
+        assertThat(h.isDemo()).isTrue();
+        assertThat(hosts.canUse(normalUser.id(), h.id(), "demo")).isTrue();
+        assertThat(demo.existing(normalUser.id(), "debian13")).map(Host::id).contains(h.id());
+        // It is theirs alone, and it grants nothing beyond that one account on that one machine.
+        assertThat(hosts.canUse(demoUser.id(), h.id())).isFalse();
+        assertThat(hosts.accountsFor(normalUser.id(), h.id())).containsExactly("demo");
+        assertThat(hosts.all()).extracting(Host::id).doesNotContain(h.id());
+    }
+
+    @Test
+    void aRegisteredUsersSandboxIsNotAnotherUsersSandbox() {
+        Host mine = demo.provision(normalUser, "debian13");
+        Host theirs = demo.provision(demoUser, "debian13");
+        assertThat(mine.id()).isNotEqualTo(theirs.id());
+        assertThat(hosts.canUse(normalUser.id(), theirs.id())).isFalse();
+        assertThat(hosts.canUse(demoUser.id(), mine.id())).isFalse();
     }
 
     @Test

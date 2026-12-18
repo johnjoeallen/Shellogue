@@ -31,9 +31,10 @@ class DemoController {
         this.users = users;
     }
 
+    /** Any enabled account may use demo machines: demo visitors, and registered users and administrators who want to try one. */
     private AppUser demoUser(Principal p) {
-        return users.findByUsernameIgnoreCase(p.getName()).filter(AppUser::enabled).filter(AppUser::demo)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Demo machines are for demo users."));
+        return users.findByUsernameIgnoreCase(p.getName()).filter(AppUser::enabled)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Demo machines are not available for this account."));
     }
 
     @GetMapping("/api/demo")

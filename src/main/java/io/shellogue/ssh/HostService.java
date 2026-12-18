@@ -182,11 +182,11 @@ public class HostService {
         });
     }
 
-    /** A demo user is granted the one allowed account on their own sandbox without anyone approving it. */
+    /** Whoever asked for a sandbox (a demo visitor or a registered user) is granted the one allowed account on their own sandbox without anyone approving it. */
     @Transactional
     void grantDemo(UUID hostId, UUID userId, String account) {
         Host h = hosts.findById(hostId).filter(Host::isDemo).orElseThrow();
-        if (!users.findById(userId).map(AppUser::demo).orElse(false)) throw new IllegalArgumentException("Only demo users get demo sandboxes.");
+        if (!users.findById(userId).map(AppUser::enabled).orElse(false)) throw new IllegalArgumentException("This account cannot use demo sandboxes.");
         if (!accounts.existsById(new HostAccount.Key(h.id(), account))) accounts.save(new HostAccount(h.id(), account));
         if (!access.existsById_HostIdAndId_UserIdAndId_Account(h.id(), userId, account)) access.save(new HostAccess(h.id(), userId, account));
     }
