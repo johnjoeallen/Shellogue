@@ -13,7 +13,9 @@ if ! printf '%s\n' "$key" | grep -Eq '^ssh-ed25519 [A-Za-z0-9+/=]+( [A-Za-z0-9@.
     exit 1
 fi
 
-ssh-keygen -A >/dev/null
+# Only the ed25519 host key is used (see sshd_config), so make just that one: `ssh-keygen -A` also makes RSA and ECDSA keys, which
+# is slow on a first start and left the key the wrapper reads for a few seconds.
+[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
 mkdir -p /run/sshd
 
 # /home/demo is a tmpfs, so it starts empty on every run: put the usual files back.

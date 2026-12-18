@@ -85,8 +85,12 @@ free_port() {
 
 wait_for_sshd() {
     [ -n "${SHELLOGUE_SANDBOX_NO_WAIT:-}" ] && return 0
-    for _ in $(seq 1 40); do
-        if (exec 3<>"/dev/tcp/$BIND/$1") 2>/dev/null; then return 0; fi
+    # Rootless Podman's port forwarder accepts a connection before sshd is listening, so a connection alone proves nothing: wait
+    # until something answers with an SSH banner.
+    local banner
+    for _ in $(seq 1 60); do
+        banner="$( (exec 3<>"/dev/tcp/$BIND/$1"; read -r -t 1 line <&3; printf '%s' "$line") 2>/dev/null || true)"
+        [[ "$banner" == SSH-* ]] && return 0
         sleep 0.5
     done
     return 1
@@ -139,8 +143,15 @@ cmd_create() {
 
     wait_for_sshd "$port" || fail "the sandbox did not start in time" 4
     echo "port=$port"
-    local hostkey
-    hostkey="$("$PODMAN" exec "$name" cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f1,2)"
+    # The host key is made when the container starts, so on a first start it may not be there yet: ask again for a few seconds.
+    local hostkey="" _
+    for _ in $(seq 1 "${SHELLOGUE_SANDBOX_KEY_TRIES:-20}"); do
+        hostkey="$("$PODMAN" exec "$name" cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | cut -d' ' -f1,2 || true)"
+        [[ "$hostkey" == ssh-ed25519\ * ]] && break
+        hostkey=""
+        sleep 0.5
+    done
+    [ -n "$hostkey" ] || fail "the sandbox started but did not report its host key" 4
     echo "hostkey=$hostkey"
 }
 

@@ -46,7 +46,12 @@ class SandboxWrapperTests {
                   inspect) exit 1 ;;
                   ps) if [[ "$*" == *"--format {{.Ports}}"* ]]; then printf '%s' "${STUB_PORTS:-}"; elif [[ "$*" == *" -q"* ]]; then printf '%s' "${STUB_PS:-}"; else printf '%s' "${STUB_LIST:-}"; fi ;;
                   port) echo "0.0.0.0:22000" ;;
-                  exec) echo "ssh-ed25519 AAAAhostkey root@box" ;;
+                  exec)
+                    if [ -n "${STUB_EXEC_FAILS:-}" ]; then
+                      n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0); echo $((n+1)) > "$STUB_COUNT"
+                      if [ "$n" -lt "$STUB_EXEC_FAILS" ]; then echo "cat: /etc/ssh/ssh_host_ed25519_key.pub: No such file or directory" >&2; exit 1; fi
+                    fi
+                    echo "ssh-ed25519 AAAAhostkey root@box" ;;
                 esac
                 exit 0
                 """);
@@ -61,6 +66,7 @@ class SandboxWrapperTests {
         pb.environment().put("SHELLOGUE_SANDBOX_LOCK", dir.resolve("lock").toString());
         pb.environment().put("SHELLOGUE_SANDBOX_NO_WAIT", "1");
         pb.environment().put("STUB_CALLS", calls.toString());
+        pb.environment().put("STUB_COUNT", dir.resolve("count").toString());
         pb.environment().putAll(env);
         Process p = pb.start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -92,6 +98,22 @@ class SandboxWrapperTests {
                 "localhost/shellogue-demo:debian13");
         assertThat(run).doesNotContain("--privileged", "docker.sock", "podman.sock", "--net=host", "--network=host", "-v ", "--volume");
         assertThat(run).contains("-e DEMO_PUBKEY=" + KEY);
+    }
+
+    @Test
+    void aHostKeyThatIsNotThereYetIsAskedForAgain() throws Exception {
+        // A first start: the container is answering but its host key is still being made.
+        Result r = run("create " + USER + " debian13 " + b64(KEY), Map.of("STUB_EXEC_FAILS", "3"));
+        assertThat(r.exit()).as(r.err()).isZero();
+        assertThat(r.out()).contains("hostkey=ssh-ed25519 AAAAhostkey");
+        assertThat(recorded().lines().filter(l -> l.startsWith("exec ")).count()).isEqualTo(4);
+    }
+
+    @Test
+    void aHostKeyThatNeverAppearsIsAClearFailureNotABlankKey() throws Exception {
+        Result r = run("create " + USER + " debian13 " + b64(KEY), Map.of("STUB_EXEC_FAILS", "100", "SHELLOGUE_SANDBOX_KEY_TRIES", "2"));
+        assertThat(r.exit()).isNotZero();
+        assertThat(r.out() + r.err()).contains("did not report its host key").doesNotContain("hostkey=");
     }
 
     @Test
