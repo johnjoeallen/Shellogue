@@ -71,12 +71,14 @@ class DemoInviteTests {
     @Autowired DemoSignupService signup;
     @Autowired JdbcTemplate jdbc;
 
+    /** Makes a link as an administrator and reads it back the way the Copy button does: from the list, newest first. */
     private String makeLink(int days) throws Exception {
-        String page = mvc.perform(post("/admin/users/demo-links").with(user("boss").roles("ADMIN")).with(csrf()).param("note", "Dana from Acme").param("days", String.valueOf(days)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mvc.perform(post("/admin/users/demo-links").with(user("boss").roles("ADMIN")).with(csrf()).param("note", "Dana from Acme").param("days", String.valueOf(days)))
+                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/admin/users"));
+        String page = mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         Matcher m = LINK.matcher(page);
         assertThat(m.find()).as(page).isTrue();
-        assertThat(page).contains("https://public.example.test/demo/activate?token=");
+        assertThat(page).contains("data-link=\"https://public.example.test/demo/activate?token=" + m.group(1));
         return m.group(1);
     }
 
@@ -171,7 +173,37 @@ class DemoInviteTests {
     }
 
     @Test
-    void theLinkIsNeverStoredOrAuditedOnlyItsHashIsAndTheDaysAreClamped() throws Exception {
+    void theCopyButtonIsThereWhileTheLinkWorksAndTheLinkIsForgottenWhenItIsRevokedOrRunsOut() throws Exception {
+        String token = makeLink(7);
+        String hash = "encode(sha256(?::bytea), 'hex')";
+        byte[] bytes = token.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(jdbc.queryForObject("select link_token from demo_request where token_hash = " + hash, String.class, bytes)).isEqualTo(token);
+        String page = mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("Copy link", "/js/copy-link.js").doesNotContain("Link made (shown once");
+
+        // Using the link does not hide it: it can be copied again while the link works.
+        press(token);
+        assertThat(mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andReturn().getResponse().getContentAsString()).contains("data-link=\"https://public.example.test/demo/activate?token=" + token);
+
+        // Revoking forgets it, and the button goes.
+        UUID id = signup.invites().stream().filter(i -> token.equals(i.token())).findFirst().orElseThrow().id();
+        mvc.perform(post("/admin/users/demo-links/" + id + "/revoke").with(user("boss").roles("ADMIN")).with(csrf()));
+        assertThat(jdbc.queryForObject("select link_token from demo_request where id = ?", String.class, id)).isNull();
+        assertThat(mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andReturn().getResponse().getContentAsString()).doesNotContain(token);
+
+        // A link that has run out shows no token even before the hourly clean-up forgets it.
+        String second = makeLink(7);
+        jdbc.update("update demo_request set expires_at = now() - interval '1 minute' where link_token = ?", second);
+        assertThat(mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andReturn().getResponse().getContentAsString()).doesNotContain(second);
+    }
+
+    @Test
+    void emailedLinksNeverKeepTheirToken() throws Exception {
+        assertThat(jdbc.queryForObject("select count(*) from demo_request where not invite and link_token is not null", Integer.class)).isZero();
+    }
+
+    @Test
+    void theLinkIsNeverAuditedAndItsHashIsWhatIsLookedUpAndTheDaysAreClamped() throws Exception {
         String token = makeLink(999);
         assertThat(jdbc.queryForObject("select count(*) from demo_request where token_hash = ?", Integer.class, token)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from demo_request where invite and token_hash = encode(sha256(?::bytea), 'hex')", Integer.class, token.getBytes(java.nio.charset.StandardCharsets.UTF_8))).isEqualTo(1);
@@ -188,6 +220,6 @@ class DemoInviteTests {
     void theUsersPageListsTheLinksWithTheirState() throws Exception {
         makeLink(7);
         String page = mvc.perform(get("/admin/users").with(user("boss").roles("ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(page).contains("Demo links", "Dana from Acme", "Waiting to be used", "Revoke");
+        assertThat(page).contains("Demo links", "Dana from Acme", "Waiting to be used", "Copy link", "Revoke");
     }
 }

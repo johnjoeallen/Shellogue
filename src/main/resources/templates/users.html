@@ -35,10 +35,6 @@
     <th:block th:if="${demoLinks}">
       <h2>Demo links</h2>
       <p>Make a link to send to anyone. Whoever opens it gets a demo of their own, and can come back to it with the same link while the demo runs. If the demo has ended but the link is still good, opening it starts a new one. Each link is for one person, so send one link per person.</p>
-      <div class="alert ok" th:if="${inviteLink != null}">
-        Link made (shown once; copy it now). It works for <span th:text="${inviteDays}">7</span> days:
-        <input type="text" readonly th:value="${inviteLink}" onclick="this.select()" style="width:100%">
-      </div>
       <form method="post" th:action="@{/admin/users/demo-links}">
         <label for="note">Who is it for? (only you see this)</label>
         <input id="note" name="note" type="text" maxlength="80" autocomplete="off">
@@ -56,7 +52,8 @@
             <td th:text="${i.status()}">state</td>
             <td th:text="${i.until() != null} ? (${#temporals.format(i.until().atZone(T(java.time.ZoneOffset).UTC), 'yyyy-MM-dd HH:mm')} + ' UTC') : ''">until</td>
             <td th:text="${i.demoUser() != null} ? ${i.demoUser()} : ''">demo</td>
-            <td>
+            <td class="actions">
+              <button type="button" th:if="${i.token() != null}" th:attr="data-link=${baseUrl + '/demo/activate?token=' + i.token()}">Copy link</button>
               <form method="post" th:action="@{/admin/users/demo-links/{id}/revoke(id=${i.id()})}" th:if="${i.active()}">
                 <button type="submit">Revoke</button>
               </form>
@@ -76,5 +73,6 @@
       <button type="submit">Create account</button>
     </form>
   </main>
+  <script th:src="@{/js/copy-link.js}" defer></script>
 </body>
 </html>

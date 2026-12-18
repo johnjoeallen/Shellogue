@@ -32,11 +32,10 @@ public class AdminUsersController {
         DemoSignupService demo = demos.getIfAvailable();
         if (demo == null) {
             m.addAttribute("error", "Demos are not switched on for this server.");
-        } else {
-            m.addAttribute("inviteLink", demo.createInvite(p.getName(), note, days, links.baseUrl(req), ClientIp.of(req)));
-            m.addAttribute("inviteDays", Math.min(Math.max(days, 1), 30));
+            return page(m, req);
         }
-        return page(m); // rendered directly, never redirected, so the link is shown once and not kept in a session
+        demo.createInvite(p.getName(), note, days, links.baseUrl(req), ClientIp.of(req));
+        return "redirect:/admin/users"; // the new link is the first row of the list, with a Copy button
     }
 
     @PostMapping("/admin/users/demo-links/{id}/revoke")
@@ -47,12 +46,12 @@ public class AdminUsersController {
     }
 
     @GetMapping("/admin/users")
-    String list(Model m) {
-        return page(m);
+    String list(Model m, jakarta.servlet.http.HttpServletRequest req) {
+        return page(m, req);
     }
 
     @PostMapping("/admin/users")
-    String create(Model m, java.security.Principal p, @RequestParam String username, @RequestParam String email,
+    String create(Model m, java.security.Principal p, jakarta.servlet.http.HttpServletRequest req, @RequestParam String username, @RequestParam String email,
                   @RequestParam(defaultValue = "false") boolean admin,
                   @RequestParam(defaultValue = "false") boolean demo) {
         try {
@@ -63,10 +62,11 @@ public class AdminUsersController {
         } catch (IllegalArgumentException e) {
             m.addAttribute("error", e.getMessage());
         }
-        return page(m); // rendered directly, never redirected, so the one-time password is not stored in a session
+        return page(m, req); // rendered directly, never redirected, so the one-time password is not stored in a session
     }
 
-    private String page(Model m) {
+    private String page(Model m, jakarta.servlet.http.HttpServletRequest req) {
+        m.addAttribute("baseUrl", links.baseUrl(req));
         m.addAttribute("accounts", users.findAllByOrderByUsernameAsc());
         m.addAttribute("admins", users.countByAdminTrueAndEnabledTrue());
         DemoSignupService demo = demos.getIfAvailable();
