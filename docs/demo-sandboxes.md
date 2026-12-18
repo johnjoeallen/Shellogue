@@ -89,7 +89,7 @@ and so on) registered as their host, so they can open a shell straight away with
 - Limits: memory 256m, 0.5 CPU, pids limit 128.
 - Capabilities: drop ALL, add back only `SETUID`, `SETGID`, `SYS_CHROOT`, `CHOWN`, `DAC_OVERRIDE`, `AUDIT_WRITE`
   (a starting point to be verified by running sshd and sudo under it).
-- `/tmp` and `/home/demo` as tmpfs, so a restart gives a clean state.
+- `/tmp` and `/home/demo` as tmpfs, so a restart gives a clean state. `/srv/data`, `/var/log` and `/opt/backups` are small tmpfs mounts too, filled to roughly 38%, 82% and 91% at start so that `df -hl` has something to draw. The image's `files/` folder (a README with a table and an embedded picture, `servers.csv`, `metrics.json`) is copied into the home folder at every start, for `cat` to show as a document, a table and a tree.
 - Published ports bound to the VM's private address only, from a configured range; no other ports.
 - Every container is labelled `shellogue.demo=true`, `shellogue.demo.user=<id>` and with its creation time. The reaper
   touches only labelled containers.

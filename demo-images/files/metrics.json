@@ -1,0 +1,23 @@
+{
+  "service": "orders",
+  "version": "2.14.3",
+  "environment": "demo",
+  "healthy": true,
+  "uptime_seconds": 864213,
+  "instances": [
+    { "name": "orders-1", "zone": "eu-west-1a", "cpu": 0.34, "memory_mb": 612, "requests_per_second": 118.4 },
+    { "name": "orders-2", "zone": "eu-west-1b", "cpu": 0.29, "memory_mb": 587, "requests_per_second": 104.9 },
+    { "name": "orders-3", "zone": "us-east-1a", "cpu": 0.71, "memory_mb": 904, "requests_per_second": 187.2 }
+  ],
+  "dependencies": {
+    "database": { "status": "ok", "latency_ms": 4.2, "connections": { "open": 38, "max": 100 } },
+    "cache": { "status": "ok", "hit_rate": 0.94, "keys": 1204332 },
+    "queue": { "status": "degraded", "depth": 5120, "oldest_message_age_seconds": 340 }
+  },
+  "recent_deploys": [
+    { "version": "2.14.3", "at": "2026-12-15T09:12:00Z", "by": "alex", "result": "success" },
+    { "version": "2.14.2", "at": "2026-12-11T16:40:00Z", "by": "sam", "result": "success" },
+    { "version": "2.14.1", "at": "2026-12-08T11:05:00Z", "by": "alex", "result": "rolled back" }
+  ],
+  "feature_flags": { "new_checkout": true, "dark_mode": true, "beta_search": false }
+}

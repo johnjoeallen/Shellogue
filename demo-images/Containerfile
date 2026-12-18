@@ -22,6 +22,8 @@ RUN apt-get update \
  && (getent group sshd >/dev/null || groupadd -r sshd) \
  && usermod -g sshd sshd
 COPY sshd_config /etc/ssh/sshd_config
+# Sample files for the visitor's home folder, which is a tmpfs: the entrypoint copies them in at every start.
+COPY files/ /opt/demo-files/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 755 /entrypoint.sh
 EXPOSE 2222
