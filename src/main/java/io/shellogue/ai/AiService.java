@@ -89,7 +89,21 @@ public class AiService {
                      @Value("${shellogue.ai.concurrency:4}") int concurrency) {
         this(jdbc, users, providerFor(key, baseUrl, model, idle, maxDuration, temperature, maxTokens),
                 maxContextBytes, maxExchanges, maxChatBytes, maxQuestion, demoLimit, new RateLimiter(perHour, Duration.ofHours(1)), concurrency);
+        this.setupProblem = problemFor(key, baseUrl, model);
     }
+
+    /** Why the assistant is off, in words for an administrator; empty when it is on. Says which settings are missing, never their values. */
+    private volatile String setupProblem = "";
+
+    private static String problemFor(String key, String baseUrl, String model) {
+        if (key == null || key.isBlank()) return "No key is set (SHELLOGUE_AI_API_KEY).";
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (baseUrl == null || baseUrl.isBlank()) missing.add("SHELLOGUE_AI_BASE_URL");
+        if (model == null || model.isBlank()) missing.add("SHELLOGUE_AI_MODEL");
+        return missing.isEmpty() ? "" : "The key is set, but " + String.join(" and ", missing) + (missing.size() == 1 ? " is" : " are") + " not. The service's address and the model name must be set as well.";
+    }
+
+    public String setupProblem() { return provider != null ? "" : setupProblem; }
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AiService.class);
 

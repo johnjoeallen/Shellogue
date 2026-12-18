@@ -74,6 +74,7 @@ class AiController {
     Map<String, Object> status(Principal p) {
         Map<String, Object> s = new LinkedHashMap<>();
         s.put("available", ai.enabled());
+        if (!ai.enabled()) s.put("reason", ai.setupProblem());
         if (ai.enabled()) {
             s.put("endpoint", ai.endpoint());
             s.put("model", ai.model());

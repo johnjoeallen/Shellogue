@@ -130,6 +130,9 @@ class AiServiceTests {
             AiService s = new AiService(null, null, set[0], set[1], set[2], Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4);
             assertThat(s.enabled()).as(String.join("|", set)).isFalse();
         }
+        AiService noAddress = new AiService(null, null, "k", "", "", Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4);
+        assertThat(noAddress.setupProblem()).contains("The key is set", "SHELLOGUE_AI_BASE_URL and SHELLOGUE_AI_MODEL are not").doesNotContain("k\"");
+        assertThat(new AiService(null, null, "", "x", "y", Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4).setupProblem()).contains("No key");
         assertThat(new AiService(null, null, "k", "https://ai.example.com/v1", "m", Duration.ofSeconds(5), Duration.ofSeconds(30), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4).enabled()).isTrue();
     }
 }
