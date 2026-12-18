@@ -3,7 +3,7 @@
 A **recipe** tells Shellogue how to turn one command's output into something it can draw: a table, capacity bars, a
 ring, or a tree. Recipes are small JSON files, not code. Adding a command means adding a file; nothing is compiled.
 
-The built-in recipes live in `src/main/resources/visualisers/` (`df`, `free`, `lsblk`, `ps`, `ip`, and `markdown`, `json-file`, `csv-file` and `tsv-file` for files read with `cat`, `bat` or `head`). Read those first:
+The built-in recipes live in `src/main/resources/visualisers/` (`df`, `free`, `du`, `lsblk`, `ps`, `ip`, and `markdown`, `json-file`, `csv-file` and `tsv-file` for files read with `cat`, `bat` or `head`). Read those first:
 they are short.
 
 ## How it runs
@@ -62,11 +62,12 @@ quietly do nothing.
 | --- | --- | --- | --- |
 | `json` | text | JSON | none (`true`) |
 | `path` | JSON | JSON | the dotted path as text: `"blockdevices"`, `"a.b"`. Fails if it is not there. |
-| `table` | text | table | `columns` (names; otherwise the header line's own words), `expectHeader` (regex the header must match), `header` (false if there is no header line, then `columns` is required), `leadingLabel` (put each row's first field in a column of this name), `ragged` (rows may have fewer fields; the rest are empty) |
+| `table` | text | table | `columns` (names; otherwise the header line's own words), `expectHeader` (regex the header must match), `header` (false if there is no header line, then `columns` is required), `leadingLabel` (put each row's first field in a column of this name), `ragged` (rows may have fewer fields; the rest are empty), `delimiter` (`"\t"` splits on tabs, so the last column keeps its spaces exactly; default is whitespace) |
 | `rows` | JSON list of objects | table | `columns`: a map of column name to dotted path inside each element. A number picks from a list: `"addr_info.0.local"`. A missing value is left empty; an entry with none of the columns fails. |
 | `filter` | table | table | `column`, `matches` (regex). Keeps matching rows; fails if none match. |
 | `unpivot` | table | table | `nameColumn`, `valueColumn`, `drop`: turns each remaining column of each row into a (name, value) row. A missing value fails. |
 | `convert` | table | table | A map of column to type (below). |
+| `pathtree` | table | tree | `path` and `size` (column names; size must be numeric, so `convert` it first). A row whose path lies inside another row's path becomes its child, in any order; a path whose directory is not listed starts its own tree. Children are largest first and carry a `share` (size next to the parent's; top-level paths next to the largest), drawn as a bar behind the row. A last `total` row (`du -c`) is dropped. Fails on an empty path or one listed twice. |
 | `tree` | JSON list of objects | tree | `label` (key shown), `children` (key holding the nested list, default `children`), `detail` (keys joined after the label; text, or lists of text), `separator` |
 
 | `document` | text | document | `format` (required): `"markdown"`. Parses CommonMark with GitHub tables, strikethrough and task lists into plain data (below). Fails on blank text, on more than 256 KiB, or on too many nodes or levels. |
@@ -120,7 +121,7 @@ This is what the page receives, and what any future consumer (such as the AI ass
   "labelColumn": "Mounted", "valueColumn": "Use%", "view": { "type": "bars", ... }, "defaultView": "table" }
 ```
 
-`defaultView` is only there when the recipe sets `default`. A tree has `"kind": "tree"` and `roots`, each `{label, detail, children}`.
+`defaultView` is only there when the recipe sets `default`. A tree has `"kind": "tree"` and `roots`, each `{label, detail, children}` and, from `pathtree`, a `share` between 0 and 1.
 
 A document has `"kind": "document"`, `"format": "markdown"` and `blocks`: headings `{t:"h", level, c}`, paragraphs `{t:"p", c}`, code `{t:"code", lang, text}`, quotes, lists (`ul`/`ol` with `items`, each with an optional `task` and its blocks), tables, rules, and raw HTML kept as literal text `{t:"html", text}`. Inline content `c` is a list of `text`, `code`, `em`, `strong`, `del`, `br`, `link` (an `http`/`https` `url`, or `help:<topic>`, which opens one of Shellogue's own help pages) and `img` (named, never fetched; an image embedded in the file as a `data:` PNG, JPEG, GIF or WebP that passes the server's checks carries it as `data` and is drawn, see the README). A remote `https` image keeps its `url`; the page offers to load it through the image proxy when that is on (README, "Remote images"). Nothing in it is markup.
 

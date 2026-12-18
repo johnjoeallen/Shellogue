@@ -245,6 +245,7 @@ final class Recipe {
         ObjectNode o = MAPPER.createObjectNode();
         o.put("label", n.label());
         o.put("detail", n.detail());
+        if (n.share() != null) o.put("share", n.share());
         ArrayNode kids = o.putArray("children");
         for (Data.Node c : n.children()) kids.add(node(c));
         return o;

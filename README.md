@@ -77,6 +77,7 @@ Commands with a visualisation today. The match is on the command's first word, t
 | --- | --- | --- |
 | `df -h` | Capacity bars per mount point, with used, size and free under each, and an arrow for the other columns | The standard table. `df -i` and `df -T` are not recognised. |
 | `free -h` | A ring of memory used against total, with used and available | Any of `-b`, `-k`, `-m`, `-g` or `-h`. |
+| `du -h` (also `-s`, `-k`, `-m`, `-b`, `-c`, `-d N`, `-a`) | Expandable tree of paths, largest first, each with a bar showing its share of the directory above | Not `--si`, `-H`, `--time` or `-0`. Without `-h`, sizes are read as 1 KiB blocks. A pipe through `sort` is fine; lines that are not `size<tab>path` (permission errors) are skipped. |
 | `lsblk -J` | Expandable tree of block devices | Needs the JSON flag. Plain `lsblk` stays text. |
 | `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
 | `ip -j addr` (also `link`, `-json`) | Sortable table of interfaces: state, MTU, MAC, first address | Needs the JSON flag. Plain `ip addr` stays text. |
@@ -124,7 +125,7 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 
 ![Flow from SSH command output through the raw store, format detection and adapters to a typed dataset, then tables, charts and trees, or a raw text block](docs/images/diagram-visualisation-pipeline.png)
 
-Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`, `journalctl -o json` and `git diff`.
+Planned recipes: `ss`, `vmstat`, `docker ps`, `docker stats`, `systemctl`, `journalctl -o json` and `git diff`.
 
 ### Slash commands
 

@@ -1,0 +1,33 @@
+{
+  "id": "du",
+  "title": "Disk usage by path",
+  "match": {
+    "command": "^du(?!.*(\\s--si\\b|\\s--time\\b|\\s-[a-zA-Z]*[HX]|\\s-0\\b))(\\s|$)",
+    "firstLine": "^\\d[^\\t]*\\t"
+  },
+  "vars": {
+    "unit": {
+      "default": 1024,
+      "rules": [
+        { "arg": "^-[a-z]*b[a-z]*$|^--bytes$", "value": 1 },
+        { "arg": "^-[a-z]*k[a-z]*$", "value": 1024 },
+        { "arg": "^-[a-z]*m[a-z]*$", "value": 1048576 },
+        { "arg": "^-BK$|^--block-size=K$", "value": 1024 },
+        { "arg": "^-BM$|^--block-size=M$", "value": 1048576 },
+        { "arg": "^-BG$|^--block-size=G$", "value": 1073741824 }
+      ]
+    },
+    "human": {
+      "default": false,
+      "rules": [ { "arg": "^--human-readable$|^-[a-z]*h[a-z]*$", "value": true } ]
+    }
+  },
+  "steps": [
+    { "table": { "header": false, "columns": ["Size", "Path"], "delimiter": "\t", "ragged": true } },
+    { "filter": { "column": "Size", "matches": "^\\d" } },
+    { "when": { "var": "human", "is": true }, "convert": { "Size": "size" } },
+    { "when": { "var": "human", "is": false }, "convert": { "Size": { "as": "int", "times": "$unit", "unit": "bytes" } } },
+    { "pathtree": { "path": "Path", "size": "Size" } }
+  ],
+  "view": { "type": "tree" }
+}

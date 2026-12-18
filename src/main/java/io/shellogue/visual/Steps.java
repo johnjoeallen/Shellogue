@@ -34,7 +34,7 @@ final class Steps {
 
     // ---------------------------------------------------------------- parsing
 
-    static final Set<String> OPERATIONS = Set.of("json", "path", "table", "rows", "filter", "unpivot", "convert", "tree", "document", "csv", "outline");
+    static final Set<String> OPERATIONS = Set.of("json", "path", "table", "rows", "filter", "unpivot", "convert", "tree", "pathtree", "document", "csv", "outline");
 
     /** Reads one step. {@code vars} are the variable names the recipe declares. */
     static Step parse(JsonNode def, Set<String> vars) {
@@ -58,6 +58,7 @@ final class Steps {
             case "unpivot" -> UnpivotStep.parse(body);
             case "convert" -> ConvertStep.parse(body, vars);
             case "tree" -> TreeStep.parse(body);
+            case "pathtree" -> PathTreeStep.parse(body);
             case "document" -> DocumentStep.parse(body);
             case "csv" -> CsvStep.parse(body);
             case "outline" -> new OutlineStep();
@@ -104,14 +105,20 @@ final class Steps {
      * as {@code free}, whose rows start with a label the header lacks); {@code ragged} lets rows have fewer fields.
      * Extra fields join the last column, so a mount point with a space in it stays whole.
      */
-    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged) implements Step {
+    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs) implements Step {
         static TableStep parse(JsonNode b) {
-            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged");
+            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter");
             boolean header = !b.has("header") || b.get("header").asBoolean(true);
             List<String> columns = b.has("columns") ? strings(b.get("columns"), "columns") : null;
             if (!header && columns == null) throw new IllegalArgumentException("table: without a header line, \"columns\" must name the columns");
             return new TableStep(b.has("expectHeader") ? pattern(b.get("expectHeader").asString()) : null, columns, header,
-                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean());
+                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), tabs(b));
+        }
+
+        private static boolean tabs(JsonNode b) {
+            String d = text(b, "delimiter", null, false);
+            if (d != null && !d.equals("\t") && !d.equals("whitespace")) throw new IllegalArgumentException("table: \"delimiter\" is \"whitespace\" (the default) or a tab, \"\\t\"");
+            return "\t".equals(d);
         }
 
         @Override public Data apply(Data in, Run run) {
@@ -133,7 +140,8 @@ final class Steps {
             List<Map<String, Object>> rows = new ArrayList<>();
             for (int i = first; i < lines.size(); i++) {
                 run.guard().check();
-                String[] f = lines.get(i).trim().split("\\s+");
+                // With tabs, the fields keep their own spaces, so a path with two spaces in a row comes through as it was.
+                String[] f = tabs ? lines.get(i).split("\t", names.size() + (leadingLabel != null ? 1 : 0)) : lines.get(i).trim().split("\\s+");
                 int at = 0;
                 Map<String, Object> row = new LinkedHashMap<>();
                 if (leadingLabel != null) row.put(leadingLabel, f[at++]);
@@ -141,7 +149,7 @@ final class Steps {
                 if (have < names.size() && !ragged) throw new RecipeFailure("a row has " + have + " fields, expected " + names.size());
                 for (int c = 0; c < names.size() && c < have; c++) {
                     boolean last = c == names.size() - 1;
-                    row.put(names.get(c), last && have > names.size() ? String.join(" ", Arrays.copyOfRange(f, at + c, f.length)) : f[at + c]);
+                    row.put(names.get(c), last && have > names.size() && !tabs ? String.join(" ", Arrays.copyOfRange(f, at + c, f.length)) : f[at + c]);
                 }
                 for (String n : names) row.putIfAbsent(n, null);
                 rows.add(row);
@@ -330,6 +338,87 @@ final class Steps {
         private static Number tidy(double d) {
             if (Double.isNaN(d) || Double.isInfinite(d)) throw new RecipeFailure("not a finite number");
             return d == Math.rint(d) && Math.abs(d) < 9.0e15 ? (Number) (long) d : (Number) d;
+        }
+    }
+
+
+    /**
+     * A table of paths and sizes to a tree, for {@code du}: a row whose path lies inside another row's path becomes that
+     * row's child, however the rows were ordered. A path whose directory is not listed (the output of
+     * {@code du -sh a b}, or {@code du -d2} piped through {@code sort}) starts a tree of its own. Children are shown
+     * largest first, each with a {@code share}: its size next to its parent's, or, for a top-level path, next to the
+     * largest top-level path. A final {@code total} row (from {@code du -c}) is the sum, not a path, and is left out.
+     */
+    private record PathTreeStep(String path, String size) implements Step {
+        static PathTreeStep parse(JsonNode b) {
+            known(b, "path", "size");
+            return new PathTreeStep(text(b, "path", null, true), text(b, "size", null, true));
+        }
+
+        private static final class Entry {
+            final String path; final double bytes; final List<Entry> kids = new ArrayList<>();
+            Entry(String path, double bytes) { this.path = path; this.bytes = bytes; }
+        }
+
+        @Override public Data apply(Data in, Run run) {
+            Data.Table t = need(in, Data.Table.class, "pathtree");
+            if (t.column(path) == null || t.column(size) == null) throw new RecipeFailure("pathtree: the table has no \"" + path + "\" and \"" + size + "\" columns");
+            Map<String, Entry> byPath = new LinkedHashMap<>();
+            for (Map<String, Object> r : t.rows()) {
+                run.guard().check();
+                if (!(r.get(path) instanceof String p) || !(r.get(size) instanceof Number n)) throw new RecipeFailure("a row has no path or no size");
+                String key = normal(p);
+                if (key.isEmpty() || byPath.putIfAbsent(key, new Entry(key, n.doubleValue())) != null) throw new RecipeFailure("a path is empty or listed twice");
+            }
+            List<Entry> top = new ArrayList<>();
+            for (Entry e : byPath.values()) {
+                Entry parent = null;
+                for (String up = parentOf(e.path); up != null && parent == null; up = parentOf(up)) parent = byPath.get(up);
+                (parent == null ? top : parent.kids).add(e);
+            }
+            if (top.size() > 1) { // du -c: a last row, "total", adds up the others
+                Entry total = byPath.get("total");
+                if (total != null && top.get(top.size() - 1) == total && top.stream().allMatch(e -> e.bytes <= total.bytes)) top.remove(total);
+            }
+            int[] count = { 0 };
+            double biggest = top.stream().mapToDouble(e -> e.bytes).max().orElse(0);
+            List<Data.Node> roots = new ArrayList<>();
+            for (Entry e : sorted(top)) roots.add(node(e, e.path, biggest, 0, count, run));
+            return new Data.Tree(roots);
+        }
+
+        private Data.Node node(Entry e, String label, double scale, int depth, int[] count, Run run) {
+            run.guard().check();
+            if (depth > MAX_DEPTH || ++count[0] > MAX_NODES) throw new RecipeFailure("the tree is too large");
+            List<Data.Node> kids = new ArrayList<>();
+            for (Entry k : sorted(e.kids)) kids.add(node(k, k.path.substring(e.path.length()).replaceFirst("^/", ""), e.bytes, depth + 1, count, run));
+            return new Data.Node(label, bytes(e.bytes), kids, scale <= 0 ? 0.0 : Math.min(1.0, e.bytes / scale));
+        }
+
+        private static List<Entry> sorted(List<Entry> l) {
+            List<Entry> out = new ArrayList<>(l);
+            out.sort((a, b) -> a.bytes != b.bytes ? Double.compare(b.bytes, a.bytes) : a.path.compareTo(b.path));
+            return out;
+        }
+
+        /** "./a//b/" and "a/b" are the same place; "/" stays "/". */
+        private static String normal(String p) {
+            String s = p.replaceAll("/{2,}", "/");
+            return s.length() > 1 ? s.replaceFirst("/$", "") : s;
+        }
+
+        /** The directory above a path, or null at the top: "./a" is in ".", "/a" in "/", "a" and "." are top level. */
+        private static String parentOf(String p) {
+            int i = p.lastIndexOf('/');
+            if (i < 0) return null;
+            return i == 0 ? (p.length() > 1 ? "/" : null) : p.substring(0, i);
+        }
+
+        private static String bytes(double b) {
+            String[] unit = { "B", "KiB", "MiB", "GiB", "TiB", "PiB" };
+            int u = 0;
+            while (b >= 1024 && u < unit.length - 1) { b /= 1024; u++; }
+            return u == 0 ? String.format("%.0f B", b) : String.format("%.1f %s", b, unit[u]);
         }
     }
 
