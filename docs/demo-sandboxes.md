@@ -26,14 +26,20 @@ and so on) registered as their host, so they can open a shell straight away with
 ### 1. Demo images
 
 - A `demo-images/` directory with one parameterised Containerfile: `ARG BASE`.
-- Supported bases: `debian:trixie-slim` (Debian 13) and `ubuntu:24.04`. Adding another distribution is a configuration
-  change only.
-- Contents: `openssh-server`, `sudo`, `ca-certificates`, `curl`, `less`, `nano`, `procps`, `iputils-ping`, and a non-root
-  `demo` user with passwordless sudo.
+- Supported bases: `debian:trixie-slim` (Debian 13), `ubuntu:24.04` and `rockylinux:9` (Rocky Linux 9, the Red Hat family).
+  The Containerfile installs with `apt` or `dnf`, whichever the base has. Another distribution in either family is one
+  line in `build.sh`, one image name in the wrapper's table and one entry in `shellogue.demo.images`.
+- Contents: `openssh-server`, `sudo`, `ca-certificates`, `curl`, `less`, `nano`, `procps`, `iputils-ping`, `iproute2`, and a
+  non-root `demo` user with passwordless sudo.
+- **Manual pages.** Container base images strip them. The Containerfile removes the rule that excludes documentation,
+  installs `man-db` and the Linux man-pages, and reinstalls the everyday packages (coreutils, findutils, util-linux,
+  procps, iproute, bash and the like) so `man ls`, `man df` and Shellogue's `/man` work. Ubuntu's image replaces `man`
+  with a note that the system is minimised, which is put back. Info manuals are not installed, so `/info` reports that
+  the host has none.
 - sshd configuration: key authentication only, no passwords, no root login, `AllowUsers demo`.
 - Entrypoint: run `ssh-keygen -A`, write `$DEMO_PUBKEY` to `/home/demo/.ssh/authorized_keys` (correct ownership and
   mode), then `exec sshd -D -e`.
-- A script builds the tagged images on the sandbox VM (`shellogue-demo:debian13`, `shellogue-demo:ubuntu24`).
+- A script builds the tagged images on the sandbox VM (`shellogue-demo:debian13`, `:ubuntu24`, `:rocky9`).
 
 ### 2. The sandbox VM
 
@@ -99,7 +105,7 @@ and so on) registered as their host, so they can open a shell straight away with
 ### 6. User experience
 
 - A "Demo machines" section on the host list (or a first-login prompt for demo users) with one button per configured
-  image: "Debian 13", "Ubuntu 24.04".
+  image: "Debian 13", "Ubuntu 24.04", "Rocky Linux 9".
 - Clicking it provisions if needed and opens the shell, showing a short "starting your sandbox…" state meanwhile.
 - A "Reset sandbox" action that does destroy then provision.
 - Demo hosts are labelled as temporary and reset automatically after idle time.
@@ -117,7 +123,7 @@ shellogue:
     control-user: sandbox             # its key is restricted to the forced command
     control-host-key: ""              # the VM's pinned SSH host key (vm.sh host-key)
     idle-ttl: 30m
-    images: "debian13:Debian 13,ubuntu24:Ubuntu 24.04"
+    images: "debian13:Debian 13,ubuntu24:Ubuntu 24.04,rocky9:Rocky Linux 9"
 ```
 
 The container limits, the port range, the cap on containers and the absolute lifetime are not Shellogue settings: they

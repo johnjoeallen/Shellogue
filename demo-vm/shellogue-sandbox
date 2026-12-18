@@ -26,7 +26,13 @@ MAX_LIFETIME_SECONDS=14400
 MEMORY=256m
 CPUS=0.5
 PIDS=128
-declare -A IMAGE
+# The images this wrapper knows, so that adding a distribution only needs `vm.sh update` and `vm.sh load-images`: the
+# root-owned configuration file can still add to or replace any of them.
+declare -A IMAGE=(
+    [debian13]=localhost/shellogue-demo:debian13
+    [ubuntu24]=localhost/shellogue-demo:ubuntu24
+    [rocky9]=localhost/shellogue-demo:rocky9
+)
 # shellcheck disable=SC1090
 if [ -f "$CONF" ]; then
     while IFS='=' read -r k v; do

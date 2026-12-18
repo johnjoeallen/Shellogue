@@ -1,6 +1,6 @@
 # Running a demo
 
-Shellogue can give each demo user a throwaway Debian 13 or Ubuntu 24.04 machine. This page builds the sandbox VM on a
+Shellogue can give each demo user a throwaway Debian 13, Ubuntu 24.04 or Rocky Linux 9 machine. This page builds the sandbox VM on a
 development machine and turns the feature on. The design and its reasons are in
 [demo-sandboxes.md](demo-sandboxes.md) and [ADR 0007](adr/0007-demo-sandboxes.md).
 
@@ -30,7 +30,7 @@ You need `qemu-system-x86_64`, `qemu-img`, `cloud-localds` (package `cloud-image
 ```
 demo-vm/vm.sh build          # downloads Debian 13 once, installs Podman; the only time the guest has network access
 demo-vm/vm.sh start          # boots it with no network access for the guest
-demo-vm/vm.sh load-images    # builds shellogue-demo:debian13 and :ubuntu24 here and copies them into the VM
+demo-vm/vm.sh load-images    # builds shellogue-demo:debian13, :ubuntu24 and :rocky9 here and copies them into the VM
 demo-vm/vm.sh update         # after changing demo-vm/shellogue-sandbox: installs this checkout's wrapper in the running VM
 ```
 
@@ -97,7 +97,7 @@ Set `SHELLOGUE_DEMO_SIGNUP=true` (it needs the sandboxes above and working SMTP)
    shells, destroys its sandboxes and deletes the account. The address can then ask for a new demo.
 
 **As many demo accounts as you like, 20 machines at a time.** Accounts cost almost nothing; the limit is the sandbox cap on
-the VM (20 by default). A demo user picks Debian or Ubuntu and gets a machine in a few seconds. If all are in use, picking one shows "We are at
+the VM (20 by default). A demo user picks a distribution and gets a machine in a few seconds. If all are in use, picking one shows "We are at
 capacity. Please wait: we will connect you as soon as a machine is free" and their place in the queue, and are connected
 automatically when it is their turn. The queue is first come first served; only the person at the front tries for a
 machine, and anyone who closes the tab drops out after 30 seconds so they never hold up the rest. Machines come free as

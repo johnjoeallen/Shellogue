@@ -63,7 +63,7 @@ The build did not follow the order above. The user interface came first (a simul
 | 2 | Host inventory, allowed accounts, pinned host keys, egress policy | M | part of I |
 | 3 | Signer, access requests, approval, block, revoke, delete | L | part of I |
 | 4 | Persistent conversational shell and streaming (first usable release) | L | A, I |
-| 4A | Demo sandbox machines: throwaway Debian and Ubuntu containers per demo user (optional, off by default) | M | K |
+| 4A | Demo sandbox machines: throwaway Debian, Ubuntu and Rocky Linux containers per demo user (optional, off by default) | M | K |
 | 5 | Slash commands, command parsing and traditional terminal mode | M | G |
 | 6 | Visualisation: parsers, datasets, native components, retrospective charts | L | B, C |
 | 7 | Live monitoring, dashboards and SFTP file transfer | L | F |
@@ -141,7 +141,7 @@ The first usable release. Keep the interface plain: commands and output blocks, 
 Optional and off by default. It follows Stage 4 because it needs the shell, hosts and per-user keys, and it is how Shellogue is demonstrated before the rest exists. Full requirements: [docs/demo-sandboxes.md](demo-sandboxes.md); decision: ADR 0007.
 
 - A dedicated sandbox VM (a KVM guest on the dev machine or on spitfire, built from a cloud-init file in `demo-vm/`): Debian 13, rootless Podman for an unprivileged user, cgroup v2 limits delegated, no route out except to Shellogue, nftables dropping new outbound connections from that user, a timer that reaps containers past the absolute lifetime.
-- A parameterised demo image (`ARG BASE`: `debian:trixie-slim`, `ubuntu:24.04`) with sshd on key authentication only, a non-root `demo` user with sudo, and an entrypoint that installs `$DEMO_PUBKEY`. Another distribution is a configuration change.
+- A parameterised demo image (`ARG BASE`: `debian:trixie-slim`, `ubuntu:24.04`, `rockylinux:9`; man pages restored) with sshd on key authentication only, a non-root `demo` user with sudo, and an entrypoint that installs `$DEMO_PUBKEY`. Another distribution is a configuration change.
 - `shellogue-sandbox`, a forced-command wrapper on the VM (`create`, `destroy`, `list`, `reap`): strict argument validation, images from its own table, always the hardened options (user namespaces, dropped capabilities, 256 MB, 0.5 CPU, 128 processes, tmpfs home, labels, a cap of 20), ports from a fixed range on the VM's private address, and the container's host key in its output.
 - `DemoSandboxService` in Shellogue runs the wrapper over the existing SSH client (no new dependency), creates the host and grant, and pins the host key the wrapper returned. It destroys idle sandboxes; the VM enforces the absolute lifetime itself. Transparent reprovision on connect, with backoff while sshd starts.
 - `host.kind = DEMO | MANAGED`. The approval bypass branches on that field alone and only for hosts the service created. The add-host API and UI, and the grant endpoints, cannot create or change a `DEMO` host.

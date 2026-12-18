@@ -1,26 +1,45 @@
-# A throwaway SSH target for Shellogue's demo sandboxes. One Containerfile, any Debian-family base:
+# A throwaway SSH target for Shellogue's demo sandboxes. One Containerfile, a Debian-family or Red Hat-family base:
 #
 #   docker build -f demo-images/Containerfile --build-arg BASE=debian:trixie-slim -t shellogue-demo:debian13 demo-images
 #   docker build -f demo-images/Containerfile --build-arg BASE=ubuntu:24.04 -t shellogue-demo:ubuntu24 demo-images
+#   docker build -f demo-images/Containerfile --build-arg BASE=rockylinux:9 -t shellogue-demo:rocky9 demo-images
 #
 # Key authentication only. sshd listens on 2222 so it needs no privileged port, and the container runs with almost
 # no capabilities (see demo-vm/shellogue-sandbox).
+#
+# Container base images are stripped of manual pages to save space. A demo machine is somewhere to look around, so the
+# stripping is undone and the pages for the everyday tools are put back (the packages are reinstalled after the rule that
+# excluded their documentation is removed), which is what makes `man ls` and Shellogue's /man work. Ubuntu also swaps the
+# man command itself for a note that the system is minimised, so that is put back too.
 ARG BASE=debian:trixie-slim
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-server sudo ca-certificates curl less nano procps iputils-ping \
- && rm -rf /var/lib/apt/lists/* \
- && (userdel -r ubuntu 2>/dev/null || true) \
- && useradd --create-home --uid 1000 --shell /bin/bash demo \
- && usermod -p '*' demo \
- && echo 'demo ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/demo \
- && chmod 440 /etc/sudoers.d/demo \
- && mkdir -p /run/sshd \
- # Containers get a small user-namespace range (the wrapper's --userns=auto:size=2048), and sshd's privilege-separation
- # user would otherwise sit in "nogroup" (65534), which is not mapped, so setgroups() fails and every login is dropped.
- && (getent group sshd >/dev/null || groupadd -r sshd) \
- && usermod -g sshd sshd
+RUN set -eu; \
+    if command -v apt-get >/dev/null 2>&1; then \
+        rm -f /etc/dpkg/dpkg.cfg.d/docker /etc/dpkg/dpkg.cfg.d/excludes /etc/dpkg/dpkg.cfg.d/docker-excludes; \
+        apt-get update; \
+        apt-get install -y --no-install-recommends openssh-server sudo ca-certificates curl less nano procps iputils-ping iproute2 man-db manpages; \
+        apt-get install -y --reinstall --no-install-recommends coreutils findutils grep sed util-linux procps bash tar gzip sudo iproute2; \
+        if dpkg-divert --list | grep -q 'usr/bin/man.REAL'; then rm -f /usr/bin/man; dpkg-divert --quiet --remove --rename /usr/bin/man; fi; \
+        rm -rf /var/lib/apt/lists/*; \
+        (userdel -r ubuntu 2>/dev/null || true); \
+    elif command -v dnf >/dev/null 2>&1; then \
+        sed -i '/^tsflags=/d' /etc/dnf/dnf.conf; \
+        dnf install -y --setopt=install_weak_deps=False openssh-server sudo ca-certificates curl-minimal less nano procps-ng iputils iproute man-db man-pages coreutils-common shadow-utils passwd findutils hostname which; \
+        dnf reinstall -y coreutils-single findutils grep sed util-linux procps-ng bash tar gzip sudo iproute less; \
+        dnf clean all; rm -rf /var/cache/dnf; \
+    else echo "unsupported base image: expected apt or dnf" >&2; exit 1; fi; \
+    (getent group sshd >/dev/null || groupadd -r sshd); \
+    (getent passwd sshd >/dev/null || useradd -r -g sshd -d /usr/share/empty.sshd -s /sbin/nologin sshd); \
+    useradd --create-home --uid 1000 --shell /bin/bash demo; \
+    usermod -p '*' demo; \
+    echo 'demo ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/demo; \
+    chmod 440 /etc/sudoers.d/demo; \
+    mkdir -p /run/sshd; \
+    # Containers get a small user-namespace range (the wrapper's --userns=auto:size=2048), and sshd's privilege-separation \
+    # user would otherwise sit in "nogroup" (65534), which is not mapped, so setgroups() fails and every login is dropped. \
+    usermod -g sshd sshd; \
+    (mandb -q 2>/dev/null || true)
 COPY sshd_config /etc/ssh/sshd_config
 # Sample files for the visitor's home folder, which is a tmpfs: the entrypoint copies them in at every start.
 COPY files/ /opt/demo-files/
