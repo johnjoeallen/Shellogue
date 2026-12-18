@@ -102,6 +102,8 @@ A markdown file is untrusted text, so it is never turned into HTML. The server p
 
 Adding a command is adding a file, not code: a recipe in `src/main/resources/visualisers/`, or in a directory named by `SHELLOGUE_VISUAL_RECIPES_DIR` (which can replace a built-in one). The language has no loops or code, every run has time and size limits, and a recipe that does not fit the output shows the raw text. [Visualisation recipes](docs/visualisation-recipes.md) is the reference, with a worked example (`ss`).
 
+Every output panel has a chevron that folds it down to a one-line heading (with how many lines it holds) and back, and a ✕ that removes the panel from the conversation; the command above it stays. ✕ is not offered while the command is still running (use `/stop`). A closed panel is gone: it no longer appears in `/history` or in what "chat + shell" sends the assistant, though a copy pinned to the Dashboard stays there.
+
 With visualisation off, output stays as raw text, with a copy button:
 
 ![Raw df output as plain text with a copy button, and Visualisation OFF under the command box](docs/images/ui-raw-output-toolbar.png)

@@ -776,6 +776,30 @@ function copyButton(b) {
   });
 }
 
+/** Fold an output panel down to its heading, or open it again. The output is kept either way. */
+function collapseButton(b) {
+  return iconButton(b.collapsed ? 'Expand output' : 'Collapse output', b.collapsed ? ['M6 9l6 6 6-6'] : ['M6 15l6-6 6 6'], {
+    className: 'collapse-btn', pressed: !!b.collapsed,
+    onclick: () => { b.collapsed = !b.collapsed; refreshBlock(b); },
+  });
+}
+
+/** Take an output panel away. The command above it stays; only the output goes, and it is not offered while the command is still running. */
+function closeButton(b) {
+  return iconButton('Close output', ['M6 6l12 12', 'M18 6L6 18'], { className: 'close-btn', onclick: () => closeOutput(b) });
+}
+
+function closeOutput(b) {
+  if (b.running) return;
+  const owner = state.conversations.find((c) => c.blocks.includes(b));
+  if (!owner) return;
+  owner.blocks.splice(owner.blocks.indexOf(b), 1);
+  if (state.selected === b) state.selected = null;
+  const el = mounted.get(b.id);
+  if (el) el.remove();
+  mounted.delete(b.id);
+}
+
 function exportButton(b) {
   return iconButton('Export as CSV', ['M12 4v11', 'M8 11l4 4 4-4', 'M5 20h14'], { className: 'export-btn', onclick: () => exportCsv(b) });
 }
@@ -796,18 +820,27 @@ function outputCard(b) {
   const label = { raw: 'Raw', table: 'Table', chart: 'Chart', tree: 'Tree', document: 'Document' };
   const showTitle = b.view !== 'raw' && b.dataset;
   const failed = !b.running && b.exit !== 0;
+  const folded = !!b.collapsed;
   return h('div', { class: 'msg' }, h('div', {
-    class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : ''),
+    class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : '') + (folded ? ' collapsed' : ''),
     onclick: () => { if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); } },
   },
-  !b.running ? h('div', { class: 'panel-actions' }, offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null) : null,
-  h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur),
-  showTitle ? h('h3', { text: b.dataset.title }) : null,
-  h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
+  h('div', { class: 'panel-actions' },
+    ...(!b.running && !folded ? [offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
+    collapseButton(b), b.running ? null : closeButton(b)),
+  h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur, folded ? ` · ${lineCount(b)}` : ''),
+  showTitle && !folded ? h('h3', { text: b.dataset.title }) : null,
+  folded ? null : h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
   b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : !offerVisual ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
-    ...views.map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && v === nativeChip(b.dataset)) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); if (setView(b, v)) rememberView(b, v); } })),
-    offerVisual ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
+    ...(folded ? [] : views).map((v) => h('button', { class: 'chip' + (b.view === v || (b.view === 'native' && v === nativeChip(b.dataset)) ? ' on' : ''), text: label[v], onclick: (e) => { e.stopPropagation(); if (setView(b, v)) rememberView(b, v); } })),
+    offerVisual && !folded ? h('span', { class: 'toolbar-note', text: 'Structured · raw output kept' }) : null),
   ));
+}
+
+/** "12 lines" or "no output": what a folded panel says about what it holds. */
+function lineCount(b) {
+  const n = b.raw ? b.raw.replace(/\n$/, '').split('\n').length : 0;
+  return n ? `${n} ${n === 1 ? 'line' : 'lines'}` : 'no output';
 }
 
 function watchCard(w) {
