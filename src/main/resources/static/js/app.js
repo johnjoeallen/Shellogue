@@ -765,6 +765,22 @@ function iconButton(label, paths, { onclick, on = false, pressed, fill = false, 
   }, icon);
 }
 
+/**
+ * Switch one panel between its visual form and the raw text, whatever /visual is set to (that setting only decides how
+ * new output opens). Back on, it returns to the view the panel last showed, else the one a new output would open with.
+ */
+function visualToggle(b) {
+  const visual = b.view !== 'raw';
+  return iconButton(visual ? 'Show raw output' : 'Show as visual', ['M5 20V11', 'M12 20V4', 'M19 20v-6'], {
+    className: 'visual-btn', on: visual, pressed: visual,
+    onclick: () => {
+      if (visual) { b.lastVisual = b.view; b.view = 'raw'; }
+      else b.view = b.lastVisual || initialView(b.dataset);
+      refreshBlock(b);
+    },
+  });
+}
+
 function pinButton(b) {
   const on = state.pins.some((p) => p.block === b);
   const label = on ? 'Unpin from dashboard' : 'Pin to dashboard';
@@ -852,7 +868,7 @@ function outputCard(b) {
     },
   },
   h('div', { class: 'panel-actions' },
-    ...(!b.running && !folded ? [offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
+    ...(!b.running && !folded ? [b.dataset ? visualToggle(b) : null, offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
     collapseButton(b), b.running ? null : closeButton(b)),
   h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur, folded ? ` · ${lineCount(b)}` : ''),
   showTitle && !folded ? h('h3', { text: b.dataset.title }) : null,
