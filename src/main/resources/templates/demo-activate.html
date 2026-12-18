@@ -25,11 +25,14 @@
     </div>
     <div th:if="${state == 'EXPIRED'}">
       <div class="alert warn">This link has expired, or the demo it started has ended.</div>
-      <p>We can send a new one to <strong th:text="${maskedEmail}">a***@example.com</strong>, the address this link went to.</p>
-      <form method="post" th:action="@{/demo/resend}">
-        <input type="hidden" name="token" th:value="${token}">
-        <button type="submit">Send me a new link</button>
-      </form>
+      <th:block th:if="${!maskedEmail.isEmpty()}">
+        <p>We can send a new one to <strong th:text="${maskedEmail}">a***@example.com</strong>, the address this link went to.</p>
+        <form method="post" th:action="@{/demo/resend}">
+          <input type="hidden" name="token" th:value="${token}">
+          <button type="submit">Send me a new link</button>
+        </form>
+      </th:block>
+      <p th:if="${maskedEmail.isEmpty()}">Ask whoever sent you this link for a new one.</p>
     </div>
     <div th:if="${state == 'UNKNOWN'}">
       <div class="alert error">We do not recognise this link. Enter your email address and we will send you a new one.</div>

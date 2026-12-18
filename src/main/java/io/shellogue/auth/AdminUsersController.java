@@ -13,11 +13,37 @@ public class AdminUsersController {
     private final AppUserRepository users;
     private final AccountService accounts;
     private final AuditService audit;
+    private final org.springframework.beans.factory.ObjectProvider<DemoSignupService> demos;
+    private final LoginLinkService links;
 
-    public AdminUsersController(AppUserRepository users, AccountService accounts, AuditService audit) {
+    public AdminUsersController(AppUserRepository users, AccountService accounts, AuditService audit,
+                                org.springframework.beans.factory.ObjectProvider<DemoSignupService> demos, LoginLinkService links) {
         this.users = users;
         this.accounts = accounts;
         this.audit = audit;
+        this.demos = demos;
+        this.links = links;
+    }
+
+    /** A link to send to anyone: whoever opens it gets a demo of their own, and can return to it with the same link until it ends. */
+    @PostMapping("/admin/users/demo-links")
+    String createDemoLink(Model m, java.security.Principal p, jakarta.servlet.http.HttpServletRequest req,
+                          @RequestParam(defaultValue = "") String note, @RequestParam(defaultValue = "7") int days) {
+        DemoSignupService demo = demos.getIfAvailable();
+        if (demo == null) {
+            m.addAttribute("error", "Demos are not switched on for this server.");
+        } else {
+            m.addAttribute("inviteLink", demo.createInvite(p.getName(), note, days, links.baseUrl(req), ClientIp.of(req)));
+            m.addAttribute("inviteDays", Math.min(Math.max(days, 1), 30));
+        }
+        return page(m); // rendered directly, never redirected, so the link is shown once and not kept in a session
+    }
+
+    @PostMapping("/admin/users/demo-links/{id}/revoke")
+    String revokeDemoLink(java.security.Principal p, jakarta.servlet.http.HttpServletRequest req, @org.springframework.web.bind.annotation.PathVariable java.util.UUID id) {
+        DemoSignupService demo = demos.getIfAvailable();
+        if (demo != null) demo.revokeInvite(id, p.getName(), ClientIp.of(req));
+        return "redirect:/admin/users";
     }
 
     @GetMapping("/admin/users")
@@ -43,6 +69,9 @@ public class AdminUsersController {
     private String page(Model m) {
         m.addAttribute("accounts", users.findAllByOrderByUsernameAsc());
         m.addAttribute("admins", users.countByAdminTrueAndEnabledTrue());
+        DemoSignupService demo = demos.getIfAvailable();
+        m.addAttribute("demoLinks", demo != null);
+        m.addAttribute("invites", demo == null ? java.util.List.of() : demo.invites());
         return "users";
     }
 }

@@ -81,10 +81,19 @@ public class AccountService {
         String mail = normaliseEmail(email);
         if (!validEmail(mail)) throw new IllegalArgumentException("Enter a valid email address.");
         if (users.existsByEmailIgnoreCase(mail)) throw new IllegalArgumentException("That email address is already in use.");
+        return newDemo(mail, expiresAt);
+    }
+
+    /** A demo account for someone who opened a link an administrator made: there is no email address, so it gets a placeholder that can never receive mail. */
+    @Transactional
+    public AppUser createInviteDemo(java.time.Instant expiresAt) { return newDemo(null, expiresAt); }
+
+    private AppUser newDemo(String mail, java.time.Instant expiresAt) {
         String name;
         do {
             name = "demo-" + java.util.HexFormat.of().formatHex(randomBytes(4));
         } while (users.existsByUsernameIgnoreCase(name));
+        if (mail == null) mail = name + "@invite.invalid";
         AppUser u = new AppUser(name, mail, encoder.encode(randomPassword()), false);
         u.makeDemo();
         u.setChosenPassword(u.passwordHash(), null); // not a temporary password: nobody is asked to change it
