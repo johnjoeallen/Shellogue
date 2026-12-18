@@ -31,10 +31,26 @@ You need `qemu-system-x86_64`, `qemu-img`, `cloud-localds` (package `cloud-image
 demo-vm/vm.sh build          # downloads Debian 13 once, installs Podman; the only time the guest has network access
 demo-vm/vm.sh start          # boots it with no network access for the guest
 demo-vm/vm.sh load-images    # builds shellogue-demo:debian13 and :ubuntu24 here and copies them into the VM
+demo-vm/vm.sh update         # after changing demo-vm/shellogue-sandbox: installs this checkout's wrapper in the running VM
 ```
 
 Everything lives in `~/.local/share/shellogue-demo-vm` (override with `SHELLOGUE_VM_DIR`). `vm.sh status`, `stop`, `ssh`
 and `destroy` do what they say.
+
+**Changing the wrapper without a rebuild.** The wrapper (`/usr/local/bin/shellogue-sandbox`) is owned by root, and the
+`sandbox` account has no general sudo. `vm.sh update` pipes the new wrapper to `/usr/local/sbin/shellogue-install-wrapper`,
+the one command the `sandbox` account may run as root (a sudoers rule for exactly that program, with no arguments). The
+program reads the script from standard input, refuses it unless it is under 64 KiB, starts with `#!/usr/bin/env bash` and
+passes `bash -n`, and replaces the old wrapper in one step. Only the operator key in `$STATE` can do this: Shellogue's
+control key is restricted to the wrapper and cannot run sudo. `update` then compares checksums. Containers that are already
+running keep the options they were created with, so press Reset on a demo machine (or wait for the reaper) to see a
+change to the mounts. Images are separate: `vm.sh load-images`. A VM built before this existed has no installer; rebuild it
+once. Adding a distribution or changing the limits in `/etc/shellogue-sandbox.conf` still needs a rebuild.
+
+**The VM's SSH host key is stable.** It is generated once, on this machine (`$STATE/host_ed25519`, kept by `destroy`), and
+put into every VM `vm.sh build` makes, so rebuilding does not change what Shellogue pins. A VM built before this has a
+random key of its own; the first rebuild changes it once, and after that it stays the same. To start again with a new
+key, delete the two `host_ed25519` files and rebuild, then update `SHELLOGUE_DEMO_CONTROL_HOST_KEY`.
 
 ## Turn it on
 
@@ -121,7 +137,7 @@ machine's LAN address and let only that Shellogue in:
    SHELLOGUE_VM_CLIENT_NET=10.0.0.0/24 demo-vm/vm.sh build
    SHELLOGUE_VM_BIND=10.0.0.160 demo-vm/vm.sh start     # tornado's address
    demo-vm/vm.sh load-images
-   demo-vm/vm.sh host-key                                # changed: copy it into .env as SHELLOGUE_DEMO_CONTROL_HOST_KEY
+   demo-vm/vm.sh host-key                                # copy it into .env as SHELLOGUE_DEMO_CONTROL_HOST_KEY (it only changes the first time a VM built before the stable key was rebuilt)
    demo-vm/vm.sh status                                  # shows "also listening on 10.0.0.160:2200"
    ```
 
@@ -147,7 +163,7 @@ machine's LAN address and let only that Shellogue in:
    `sudo nft list table inet shellogue_vm`; from any machine other than spitfire, `nc -vz 10.0.0.160 2200` should time out.
 
 3. Point the deployment at it. `SHELLOGUE_DEMO_HOST` and `SHELLOGUE_DEMO_CONTROL_HOST_KEY` (a public key, not a secret) are
-   in `.env`; the host key changes if the VM disk is rebuilt, so re-copy it from `demo-vm/vm.sh host-key` then.
+   in `.env`. The VM keeps the same host key across rebuilds (see above), so it only needs copying again if you start over with a new one.
 
 4. Once the deployment is up, open `/admin/demo` on it. It shows the deployment's own control key and whether the VM can be
    reached. Install the key on the VM, from this machine:

@@ -24,6 +24,7 @@ packages:
   - nftables
   - fuse-overlayfs
   - iproute2
+  - sudo
 
 write_files:
   - path: /usr/local/bin/shellogue-sandbox
@@ -31,6 +32,32 @@ write_files:
     permissions: "0755"
     encoding: b64
     content: @WRAPPER_B64@
+  # The one thing the operator (not Shellogue) may do as root: replace the wrapper above, so a change to demo-vm/shellogue-sandbox
+  # reaches a running VM without rebuilding it (demo-vm/vm.sh update). The new wrapper arrives on stdin, never from a path the
+  # sandbox user could change while it is being checked; it must be a bash script that parses, and it replaces the old one
+  # atomically. Shellogue's control key is restricted to the wrapper and cannot run sudo at all.
+  - path: /usr/local/sbin/shellogue-install-wrapper
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      umask 077
+      tmp="$(mktemp /run/shellogue-wrapper.XXXXXX)"
+      new=/usr/local/bin/.shellogue-sandbox.new
+      trap 'rm -f "$tmp" "$new"' EXIT
+      head -c 65537 > "$tmp"
+      [ "$(wc -c < "$tmp")" -le 65536 ] || { echo "the wrapper is larger than 64 KiB" >&2; exit 1; }
+      [ "$(head -n 1 "$tmp")" = '#!/usr/bin/env bash' ] || { echo "the wrapper must start with #!/usr/bin/env bash" >&2; exit 1; }
+      bash -n "$tmp" || { echo "the wrapper does not parse" >&2; exit 1; }
+      install -m 0755 -o root -g root "$tmp" "$new"
+      mv -f "$new" /usr/local/bin/shellogue-sandbox
+      echo installed
+  - path: /etc/sudoers.d/shellogue-install-wrapper
+    owner: root:root
+    permissions: "0440"
+    content: |
+      sandbox ALL=(root) NOPASSWD: /usr/local/sbin/shellogue-install-wrapper ""
   - path: /etc/shellogue-sandbox.conf
     owner: root:root
     permissions: "0644"

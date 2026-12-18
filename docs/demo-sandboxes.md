@@ -61,6 +61,7 @@ and so on) registered as their host, so they can open a shell straight away with
     free port in the configured range bound to the VM's private address, and prints the port and the container's ed25519
     host key. Refuses at the container cap with a friendly error.
   - `destroy <userId> <imageKey>`, `list`, and `reap` (removes labelled containers older than the absolute lifetime).
+- `demo-vm/vm.sh update` replaces the wrapper in a running VM through a root-owned installer (`/usr/local/sbin/shellogue-install-wrapper`, the only sudo rule the `sandbox` account has; it reads the script from stdin and checks that it is a bash script that parses). The control key is restricted to the wrapper and cannot reach it.
 - The wrapper validates every argument against a strict pattern, takes image keys from its own fixed table (never a
   name or path from the caller), and always applies the hardened options in section 5. The caller cannot choose any
   container option.
