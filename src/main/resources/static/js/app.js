@@ -786,10 +786,25 @@ function copyButton(b) {
 
 /** Fold an output panel down to its heading, or open it again. The output is kept either way. */
 function collapseButton(b) {
-  return iconButton(b.collapsed ? 'Expand output' : 'Collapse output', b.collapsed ? ['M6 9l6 6 6-6'] : ['M6 15l6-6 6 6'], {
+  return iconButton(b.collapsed ? 'Expand output (Ctrl+click on the panel)' : 'Collapse output (Ctrl+click on the panel)', b.collapsed ? ['M6 9l6 6 6-6'] : ['M6 15l6-6 6 6'], {
     className: 'collapse-btn', pressed: !!b.collapsed,
     onclick: () => { b.collapsed = !b.collapsed; refreshBlock(b); },
   });
+}
+
+/**
+ * Ctrl+click (Cmd+click on a Mac) anywhere in an output panel folds or unfolds it, so a long panel can be put away without
+ * scrolling back to its chevron. With Shift, every output panel in the chat goes to the state this one is going to.
+ */
+function foldFromClick(b, all) {
+  const fold = !b.collapsed;
+  const owner = state.conversations.find((c) => c.blocks.includes(b));
+  for (const x of all && owner ? owner.blocks.filter((k) => k.type === 'out') : [b]) {
+    if (!!x.collapsed === fold) continue;
+    x.collapsed = fold;
+    refreshBlock(x);
+  }
+  window.getSelection()?.removeAllRanges();
 }
 
 /** Take an output panel away. The command above it stays; only the output goes, and it is not offered while the command is still running. */
@@ -831,7 +846,10 @@ function outputCard(b) {
   const folded = !!b.collapsed;
   return h('div', { class: 'msg' }, h('div', {
     class: 'card output' + (state.selected === b ? ' selected' : '') + (failed ? ' card-error' : '') + (folded ? ' collapsed' : ''),
-    onclick: () => { if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); } },
+    onclick: (e) => {
+      if (e.ctrlKey || e.metaKey) { if (!e.target.closest('button, a, input, textarea, select')) foldFromClick(b, e.shiftKey); return; }
+      if (!b.running) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); }
+    },
   },
   h('div', { class: 'panel-actions' },
     ...(!b.running && !folded ? [offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
