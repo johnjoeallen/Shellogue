@@ -131,7 +131,7 @@ class RecipeTests {
         JsonNode root = ds.get("roots").get(0);
         assertThat(ds.get("roots").size()).isEqualTo(1);
         assertThat(root.get("label").asString()).isEqualTo(".");
-        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB · 100%");
+        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB");
         assertThat(root.get("share").asDouble()).isEqualTo(1.0);
         JsonNode src = root.get("children").get(0);
         assertThat(src.get("label").asString()).isEqualTo("src");
@@ -142,9 +142,9 @@ class RecipeTests {
 
     @Test
     void duWithoutHReadsKibibyteBlocksAndMFlagMebibytes() {
-        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB · 100%");
-        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB · 100%");
-        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B · 100%");
+        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB");
+        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB");
+        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B");
     }
 
     @Test

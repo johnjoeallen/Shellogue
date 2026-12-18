@@ -112,13 +112,16 @@ export function renderTree(ds) {
       row.append(h('span', { class: 'tree-icon tree-leaf', 'aria-hidden': 'true' }));
       wrap.append(row);
     }
-    row.append(h('span', { class: 'tree-label', text: n.label }), h('span', { class: 'tree-detail', text: n.detail }));
-    if (typeof n.share === 'number') { // a size next to its parent's (du): a bar behind the row
-      row.classList.add('has-share');
+    row.append(h('span', { class: 'tree-label', text: n.label }));
+    if (typeof n.share === 'number') { // a size next to the largest (du): a bar and the size in columns of their own, so they line up at every depth
       const share = Math.max(0, Math.min(1, n.share));
-      row.style.setProperty('--share', `${Math.round(share * 100)}%`);
-      row.style.setProperty('--share-colour', shareColour(share));
+      const tone = shareColour(share);
+      row.classList.add('has-share');
+      row.style.setProperty('--share-colour', tone);
+      row.append(h('span', { class: 'tree-bar', 'aria-hidden': 'true' }, h('span', { class: 'tree-bar-fill', style: { width: `${Math.round(share * 100)}%` } })));
     }
+    row.append(h('span', { class: 'tree-detail', text: n.detail }));
+    if (typeof n.share === 'number') row.append(h('span', { class: 'tree-pct', text: `${Math.round(Math.max(0, Math.min(1, n.share)) * 100)}%` }));
     return wrap;
   };
 

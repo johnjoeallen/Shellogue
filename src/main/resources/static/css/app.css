@@ -116,8 +116,11 @@ body.nowrap pre.raw { white-space: pre; overflow-x: auto; }
 .tree-toggle:hover { color: var(--text); }
 .tree-toggle:focus-visible { outline: 2px solid var(--accent); }
 .tree-detail { color: var(--muted); }
-.tree-row.has-share { background: linear-gradient(to right, color-mix(in srgb, var(--share-colour) 30%, transparent) var(--share), transparent var(--share)); border-radius: 4px; }
-.tree-row.has-share .tree-detail { color: var(--share-colour); }
+.tree-row.has-share { grid-template-columns: 22px minmax(0, 1fr) minmax(60px, 220px) 84px 44px; column-gap: 14px; padding-right: 10px; }
+.tree-row.has-share .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-bar { background: var(--track); border-radius: 4px; height: 10px; overflow: hidden; }
+.tree-bar-fill { display: block; height: 100%; background: var(--share-colour); border-radius: 4px; }
+.tree-row.has-share .tree-detail, .tree-pct { color: var(--share-colour); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .table-wrap { overflow-x: auto; }
 table.data { border-collapse: collapse; width: 100%; font-size: 13px; }

@@ -432,8 +432,9 @@ final class Steps {
             return new Data.Node(label, describe(e.bytes, scale), nodes(e.kids, e.path, scale, kept), share);
         }
 
+        /** The size alone: the page shows the percentage in a column of its own, from the share. */
         private static String describe(double bytes, double scale) {
-            return bytes(bytes) + " \u00b7 " + Math.round((scale <= 0 ? 0.0 : Math.min(1.0, bytes / scale)) * 100) + "%";
+            return bytes(bytes);
         }
 
         private static List<Entry> sorted(List<Entry> l) {
