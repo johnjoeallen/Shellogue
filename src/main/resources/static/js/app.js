@@ -112,9 +112,10 @@ function manual(conv, request, usage) {
 }
 
 const handlers = {
-  help: (c) => note(c, 'Application commands', () => h('div', { class: 'help' }, COMMANDS.map((x) => h('div', { class: 'help-row' },
-    h('code', { text: '/' + x.name + (x.args ? ' ' + x.args : '') }), h('span', { text: x.summary }))),
-    h('p', { class: 'muted', text: 'Anything else runs in the remote shell, including inputs such as /usr/bin/java. Prefix with \\ to force a literal shell command, shown as plain text with no rendering, e.g. \\cat README.md, \\/visual or \\? .' }))),
+  help: (c, args) => {
+    const topic = (args[0] || 'index').toLowerCase().replace(/^\//, '') || 'index';
+    openHelp({ kind: 'help', topic });
+  },
   hosts: (c) => note(c, 'Authorised hosts', () => h('div', { class: 'help' }, state.hosts.map((x) => h('div', { class: 'help-row' },
     h('code', { text: x.name }), h('span', { text: `${x.hostname} · ${x.live ? 'as ' + x.accounts.join(', ') : x.state}` }))))),
   connect: (c, args) => {

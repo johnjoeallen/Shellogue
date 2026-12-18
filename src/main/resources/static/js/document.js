@@ -22,7 +22,15 @@ function safeHref(url) {
   }
 }
 
+const HELP_LINK = /^help:([a-z0-9][a-z0-9-]{0,39})$/;
+
 function link(url, kids) {
+  const topic = typeof url === 'string' ? HELP_LINK.exec(url) : null;
+  if (topic) { // a page of Shellogue's own help: the help panel listens for this
+    const a = h('a', { class: 'doc-link help-topic', href: '#', role: 'link', title: `Help: ${topic[1]}` }, kids);
+    a.addEventListener('click', (e) => { e.preventDefault(); document.dispatchEvent(new CustomEvent('shellogue:help', { detail: topic[1] })); });
+    return a;
+  }
   const href = safeHref(url);
   return href ? h('a', { class: 'doc-link', href, target: '_blank', rel: 'noopener noreferrer', title: href }, kids) : h('span', null, kids);
 }
