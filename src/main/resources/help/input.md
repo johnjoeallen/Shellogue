@@ -5,7 +5,7 @@ The first character of what you type decides where it goes.
 | Start with | What happens |
 | --- | --- |
 | `/` | a Shellogue command, for example `/visual`. Typing `/` shows a list as you type, and a command that is typed in full runs without the list getting in the way. |
-| `?` | a question for the optional AI assistant. Nothing is sent unless you submit it, and the assistant is off unless an administrator turns it on. |
+| `?` | a question for the AI assistant, for example `? why is /var full`. It answers in the conversation and can suggest commands, which you run yourself. See [`/ai`](help:ai) for what is sent with it. There is no assistant unless the server has a provider key. |
 | `\` | a literal shell command: the backslash is removed and the rest runs exactly as written, shown as plain text with no drawing. `\cat README.md` shows the file as text, `\/visual` sends `/visual` to the shell. |
 | anything else | runs in the host's shell. |
 

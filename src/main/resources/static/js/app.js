@@ -4,6 +4,7 @@ import { visualise, toCsv } from './parse.js';
 import { HOSTS, execute, newShell, samplePoints } from './mock.js';
 import { COMMANDS, findCommand, matchCommands } from './commands.js';
 import { mountHelp, openHelp, closeHelp, parseMan, parseInfo, problem } from './help-panel.js';
+import { renderDocument } from './document.js';
 import { renderRaw, renderNative, nativeIsChart, renderTable, renderBarChart, renderLines } from './render.js';
 
 const USER = 'jallen';
@@ -15,7 +16,10 @@ const state = {
   conversations: [],
   activeId: null,
   pins: [],
-  aiEnabled: false,
+  // AI: true when questions (?) carry the recent commands and their output; false sends the question alone. Kept per browser.
+  aiEnabled: localStorage.getItem('shellogue.ai.context') === 'on',
+  aiChosen: localStorage.getItem('shellogue.ai.context') !== null,
+  ai: null, // what /api/ai says: {available, endpoint, model, remaining?}
   wrap: true,
   timestamps: true,
   selected: null, // selected output block
@@ -90,14 +94,91 @@ function runShell(conv, text, plain = false) {
   }, 35);
 }
 
-// ---------- AI (optional, simulated) ----------
-function runAi(conv, question) {
-  addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
-  if (!state.aiEnabled) {
-    note(conv, 'AI assistant is off', 'Shellogue works fully without it. Enable it with /ai. Nothing is sent to a provider unless you submit a ? request.');
-    return;
+// ---------- AI assistant ----------
+// Advice only: a question goes to the provider the server is set up with, with or without the recent commands and their
+// output, and comes back as a document plus commands you may put in the command box. Nothing here runs anything.
+const AI_HISTORY = 8;
+
+function setAiContext(on) {
+  state.aiEnabled = on;
+  state.aiChosen = true;
+  try { localStorage.setItem('shellogue.ai.context', on ? 'on' : 'off'); } catch { /* private mode: it just is not remembered */ }
+}
+
+/** The recent finished commands of this conversation with what they printed, newest last. */
+function aiHistory(conv) {
+  return conv.blocks.filter((b) => b.type === 'out' && !b.running && typeof b.raw === 'string').slice(-AI_HISTORY)
+    .map((b) => ({ command: b.cmd, output: b.raw.length > 20000 ? b.raw.slice(-20000) : b.raw, exit: typeof b.exit === 'number' ? b.exit : null }));
+}
+
+function aiWhere() {
+  const a = state.ai;
+  return a?.endpoint ? `${a.endpoint}${a.model ? ' (' + a.model + ')' : ''}` : 'the AI provider';
+}
+
+async function runAi(conv, question) {
+  if (!state.ai?.available) {
+    addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
+    return note(conv, 'The AI assistant is not set up', 'This server has no AI provider key, so there is nothing to ask. Everything else works as usual.', 'error');
   }
-  addBlock(conv, { type: 'ai', question });
+  if (!question) return note(conv, 'Ask a question', 'Type a question after the ?, for example ? why is the disk almost full.', 'error');
+  addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
+  const block = addBlock(conv, { type: 'ai', question, status: 'thinking', context: state.aiEnabled });
+  try {
+    const r = await fetch('/api/ai', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ question, context: state.aiEnabled, host: conv.host, history: state.aiEnabled ? aiHistory(conv) : [] }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      block.status = 'error';
+      block.message = body.message || `The request failed (${r.status}).`;
+    } else {
+      block.status = 'done';
+      block.answer = body;
+      if (typeof body.remaining === 'number' && state.ai) state.ai.remaining = body.remaining;
+    }
+  } catch {
+    block.status = 'error';
+    block.message = 'Could not reach the Shellogue server.';
+  }
+  refreshBlock(block);
+}
+
+/** Put a suggested command in the command box. It is not run: the person reads it and presses Enter. */
+function useCommand(text) {
+  const input = document.getElementById('input');
+  if (!input) return;
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+  input.setSelectionRange(text.length, text.length);
+}
+
+function aiCard(b) {
+  const a = state.ai;
+  const card = h('div', { class: 'card ai' }, h('div', { class: 'meta ok', text: `AI assistant · ${aiWhere()}` }));
+  if (b.status === 'thinking') {
+    card.append(h('p', { class: 'muted', text: 'Thinking…' }));
+    return h('div', { class: 'msg' }, card);
+  }
+  if (b.status === 'error') {
+    card.classList.add('card-error');
+    card.append(h('p', { text: b.message }));
+    return h('div', { class: 'msg' }, card);
+  }
+  const ans = b.answer;
+  card.append(ans.dataset ? renderDocument(ans.dataset, null) : h('pre', { class: 'raw', text: ans.text }));
+  if (ans.commands?.length) {
+    card.append(h('div', { class: 'ai-commands' },
+      h('div', { class: 'muted', text: 'Suggested commands. Nothing runs until you press Enter.' }),
+      ...ans.commands.map((c) => h('button', { class: 'chip ai-command', title: 'Put this in the command box', onclick: () => useCommand(c) }, h('code', { text: c })))));
+  }
+  const sent = ans.sent?.context
+    ? `Sent with your question: your last ${ans.sent.commands} command${ans.sent.commands === 1 ? '' : 's'} and their output (${Math.max(1, Math.round(ans.sent.bytes / 1024))} KB, secrets removed) to ${aiWhere()}.`
+    : `Only your question was sent to ${aiWhere()}.`;
+  card.append(h('div', { class: 'ai-foot muted' },
+    h('span', { text: sent }),
+    h('span', { text: ' AI can be wrong: check a command before you run it.' }),
+    typeof ans.remaining === 'number' ? h('span', { text: ` ${ans.remaining} of ${a?.demoLimit ?? 50} questions left on this demo account.` }) : null));
+  return h('div', { class: 'msg' }, card);
 }
 
 // ---------- slash commands ----------
@@ -181,7 +262,14 @@ const handlers = {
   },
   clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
   keys: () => { state.view = 'keys'; render(); },
-  ai: (c) => { state.aiEnabled = !state.aiEnabled; renderComposer(); note(c, `AI assistance ${state.aiEnabled ? 'enabled' : 'disabled'}`, state.aiEnabled ? 'Simulated assistant. Real deployments disclose exactly what context leaves the application and never send output automatically.' : 'No AI provider is contacted.'); },
+  ai: (c) => {
+    if (!state.ai?.available) return note(c, 'The AI assistant is not set up', 'This server has no AI provider key, so there is nothing to turn on.', 'error');
+    setAiContext(!state.aiEnabled);
+    renderComposer();
+    note(c, `AI context ${state.aiEnabled ? 'on' : 'off'}`, state.aiEnabled
+      ? `A question that starts with ? now sends your last few commands and their output from this conversation with it (about 8 KB at most, with passwords, keys and tokens taken out) to ${aiWhere()}. Nothing is sent until you ask.`
+      : `A question that starts with ? sends only the question to ${aiWhere()}, with no commands or output.`);
+  },
   wrap: (c) => { state.wrap = !state.wrap; document.body.classList.toggle('nowrap', !state.wrap); note(c, `Line wrapping ${state.wrap ? 'on' : 'off'}`, ''); },
   timestamps: (c) => { state.timestamps = !state.timestamps; document.body.classList.toggle('no-ts', !state.timestamps); note(c, `Timestamps ${state.timestamps ? 'on' : 'off'}`, ''); },
 };
@@ -536,31 +624,6 @@ function watchCard(w) {
     h('h3', { text: 'Load (simulated)' }),
     renderLines([{ values: w.values, colour: 'var(--teal)' }], { labels: ['older', `now ${last}%`] }),
     w.running ? h('div', { class: 'toolbar' }, h('button', { class: 'chip', text: 'Stop', onclick: () => stopWatch(w) })) : null));
-}
-
-function aiCard(b) {
-  const commands = ['find /tmp -xdev -type f -user jallen -atime +7 -print', 'find /tmp -xdev -type f -user jallen -atime +7 -delete'];
-  const card = h('div', { class: 'card ai' });
-  const draw = (stage) => {
-    clear(card);
-    card.append(
-      h('div', { class: 'meta ok', text: 'AI assistant · simulated investigation' }),
-      h('h3', { text: 'Temporary file cleanup' }),
-      h('ul', { class: 'steps' }, ['Inspected filesystem usage', 'Reviewed file ownership and cleanup policies', 'Checked active use and excluded protected paths'].map((t) => h('li', { text: t }))),
-      h('div', { class: 'stat' }, h('strong', { text: '4.8 GiB' }), h('span', { text: 'Potential recoverable storage' }), h('small', { text: 'Review exact paths before authorising deletion.' })),
-    );
-    if (stage === 'review' || stage === 'approved') {
-      card.append(h('div', { class: 'exact' }, h('div', { class: 'muted', text: 'Exact commands that would run on ' + (active()?.host || '') + ':' }), h('pre', { class: 'raw', text: commands.join('\n') })));
-    }
-    if (stage === 'approved') card.append(h('p', { class: 'ok', text: 'Approved. Simulated only: nothing was executed.' }));
-    else if (stage === 'cancelled') card.append(h('p', { class: 'muted', text: 'Cancelled. Nothing was executed.' }));
-    else card.append(h('div', { class: 'toolbar' },
-      h('button', { class: 'chip', text: 'Review paths and commands', onclick: () => draw('review') }),
-      h('button', { class: 'chip primary', text: 'Approve cleanup', onclick: () => draw('approved') }),
-      h('button', { class: 'chip', text: 'Cancel', onclick: () => draw('cancelled') })));
-  };
-  draw('initial');
-  return h('div', { class: 'msg' }, card);
 }
 
 function mountBlock(b) {
@@ -1050,7 +1113,7 @@ function renderComposer() {
   const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
   const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
   const visual = h('button', { class: 'visual-toggle' + (c.visual ? ' on' : ''), title: 'Turn visualisation on or off (/visual)', 'aria-pressed': String(!!c.visual), onclick: () => { handlers.visual(c); }, text: `Visualisation ${c.visual ? 'ON' : 'OFF'}` });
-  const ai = h('button', { class: 'visual-toggle ai-toggle' + (state.aiEnabled ? ' on' : ''), title: 'Turn the optional AI assistant on or off (/ai)', 'aria-pressed': String(state.aiEnabled), onclick: () => { handlers.ai(c); }, text: `AI ${state.aiEnabled ? 'on' : 'off'}` });
+  const ai = h('button', { class: 'visual-toggle ai-toggle' + (state.aiEnabled ? ' on' : ''), title: state.ai?.available ? 'AI on: a ? question also sends your last few commands and their output. AI off: only the question is sent. (/ai)' : 'The AI assistant is not set up on this server', 'aria-pressed': String(state.aiEnabled), onclick: () => { handlers.ai(c); }, text: `AI ${state.aiEnabled ? 'on' : 'off'}` });
   root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, ai));
 
   const items = () => {
@@ -1476,6 +1539,12 @@ meReady.then((me) => {
     if (!me) return;
     // After /api/me, not beside it: that call is the one that creates the CSRF token. A failure just means the recipes' own defaults apply.
     fetch('/api/preferences/visual', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : {})).then((p) => { state.visualPrefs = p || {}; }).catch(() => {});
+    // Whether the AI assistant exists on this server. A demo account has nothing to protect, so its context starts on unless it chose.
+    fetch('/api/ai', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).then((a) => {
+      state.ai = a;
+      if (a?.available && me.demo && !state.aiChosen) state.aiEnabled = true;
+      if (active()) renderComposer();
+    }).catch(() => {});
     const who = document.getElementById('who');
     who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));
     if (me.expiresAt) {

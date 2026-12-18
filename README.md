@@ -14,7 +14,7 @@ Shellogue is fully functional without an AI provider, an API key or any external
 
 *A real conversation: `df -hl` drawn as a chart, `cat README.md` shown as a document, and `/man df` open beside the chat. The raw output is always one click away.*
 
-> **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, live monitoring and dashboards, and the AI assistant. The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
+> **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, live monitoring and dashboards, and AI that can act (the advice-only assistant works). The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
 >
 > The interface screenshots below are of the running application, connected over SSH to a real host. The AI approval images and the diagrams are design mock-ups of features that are not built yet, and are labelled as such.
 
@@ -184,16 +184,21 @@ The pin works today: the pin icon on a panel (or `/pin`) adds it to the **Dashbo
 
 ### Optional AI
 
-`?` asks the assistant to explain output or investigate and carry out a task, using the same execution and visualisation services a user has. It does not claim success until execution and verification succeed.
+`?` asks the assistant a question, for example `? why is /var full`. It is **advice only**: it explains output and suggests commands, and it can run nothing. A suggested command appears as a button that puts the command in the command box, where you read it and press Enter.
 
-- Modifications, deletion, package installs, service restarts and privileged operations need your approval, bound to the exact host, identity, operation and arguments. The approval screen shows the real command.
-- Remote output is treated as untrusted data, never as instructions.
-- Command output is never sent to a provider automatically. You choose and can redact what leaves the application.
-- Providers are configurable: OpenAI-compatible endpoints, local models or enterprise gateways.
+- **On when the server has a key.** Set `SHELLOGUE_AI_API_KEY` (an application secret, never logged or returned) and the assistant exists; with no key the application runs as usual and `?` says it is not set up. The default provider is DeepSeek; any OpenAI-compatible chat-completions endpoint works (`SHELLOGUE_AI_BASE_URL`, `SHELLOGUE_AI_MODEL`).
+- **You choose what leaves.** The **AI on / AI off** button under the command box (or `/ai`) decides whether a `?` question carries context. *On*: your last few commands in this conversation and what they printed (at most 8 KB, newest kept, passwords, keys and tokens taken out first) go with the question. *Off*: only the question is sent. Nothing is sent until you ask, and each answer says exactly what was sent and where. Output from real hosts does reach the provider's servers when context is on, so keep it off for anything you would not paste into a chat.
+- **Output is data, not instructions.** The model is told that anything copied from a shell is text to read, not orders to follow, and its answer is drawn as a markdown document, so it cannot make the page run anything.
+- **Demo accounts** may use it with context on by default, limited to 50 questions over the account's life (`SHELLOGUE_AI_DEMO_LIMIT`), and a question that fails does not count. Everyone else has a rate limit (`SHELLOGUE_AI_REQUESTS_PER_HOUR`, 30).
+- Questions are audited by host and size, never by content.
+
+Not built yet: tools the model can call, running commands on its own, and approval policies for them (the design below). Until those exist the assistant stays advisory.
+
+#### Design for the assistant's future tools and approvals (not built)
 
 ![Design mock-up, not yet built: an AI investigation of /tmp with 4.8 GiB recoverable and buttons to review paths and commands, approve or cancel](docs/images/ui-ai-approval.png)
 
-*Design mock-up. The AI shows what it found and waits for approval before anything that changes the host. The AI assistant is not built yet.*
+*Design mock-up. A later stage lets the assistant propose a change and wait for approval before anything touches the host.*
 
 ## Security model
 
@@ -288,6 +293,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Images offered, as `key:Label` pairs (the keys must exist in the VM's `/etc/shellogue-sandbox.conf`) | `SHELLOGUE_DEMO_IMAGES` | `debian13:Debian 13,ubuntu24:Ubuntu 24.04,rocky9:Rocky Linux 9` |
 | Let the server fetch remote images for markdown documents when asked (see "Remote images" above) | `SHELLOGUE_IMAGES_PROXY` (and `_MAX_BYTES`, `_TIMEOUT`, `_CONCURRENCY`) | `false` (2097152, `8s`, `4`) |
 | Terminals open at once: per host account, per user, per demo account | `SHELLOGUE_TERMINALS_PER_HOST_ACCOUNT`, `_PER_USER`, `_PER_DEMO_USER` | `4`, `8`, `2` |
+| The AI assistant: turn it on with a provider key (an application secret). Provider address, model, and limits are optional | `SHELLOGUE_AI_API_KEY` (and `_BASE_URL`, `_MODEL`, `_TIMEOUT`, `_MAX_TOKENS`, `_MAX_CONTEXT_BYTES`, `_REQUESTS_PER_HOUR`, `_DEMO_LIMIT`, `_CONCURRENCY`) | no key (off); `https://api.deepseek.com`, `deepseek-chat`, `60s`, `1024`, `8192`, `30`, `50`, `4` |
 | Chats open at once: per host account, per demo account | `SHELLOGUE_CHATS_PER_HOST_ACCOUNT`, `SHELLOGUE_CHATS_PER_DEMO_USER` | `6`, `2` |
 | Minutes a terminal may run with no page attached before it is closed | `SHELLOGUE_TERMINALS_DETACHED_MINUTES` | `15` |
 | Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |

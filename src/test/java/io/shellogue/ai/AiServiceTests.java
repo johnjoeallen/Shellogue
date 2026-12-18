@@ -1,0 +1,87 @@
+package io.shellogue.ai;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import io.shellogue.auth.RateLimiter;
+
+/** The assistant's own rules, without a database: what context is built, and which suggested commands are offered. */
+class AiServiceTests {
+
+    private static AiService service(int maxContext) {
+        return new AiService(null, null, new AiProvider() {
+            public String endpoint() { return "example.test"; }
+            public String model() { return "m"; }
+            public String complete(List<Message> m) { return "ok"; }
+        }, maxContext, 2000, 50, new RateLimiter(100, Duration.ofHours(1)), 4);
+    }
+
+    private static AiService.Turn turn(String cmd, String out) { return new AiService.Turn(cmd, out, 0); }
+
+    @Test
+    void contextIsOldestFirstAndNewestIsKeptWhenThereIsNotRoomForAll() {
+        AiService s = service(600);
+        List<AiService.Turn> turns = new ArrayList<>();
+        for (int i = 1; i <= 8; i++) turns.add(turn("cmd" + i, ("line of output " + i + "\n").repeat(12)));
+        AiService.Context c = s.context(turns);
+        assertThat(c.bytes()).isLessThanOrEqualTo(700);
+        assertThat(c.text()).contains("$ cmd8").doesNotContain("$ cmd1\n");
+        assertThat(c.text().indexOf("$ cmd7")).isLessThan(c.text().indexOf("$ cmd8"));
+    }
+
+    @Test
+    void anOutputTooBigForTheBudgetKeepsItsTailAndSaysSo() {
+        AiService s = service(1000);
+        String big = "first line\n" + "middle\n".repeat(500) + "the last line";
+        AiService.Context c = s.context(List.of(turn("journalctl", big)));
+        assertThat(c.bytes()).isLessThanOrEqualTo(1000);
+        assertThat(c.text()).contains("[earlier output cut]").contains("the last line").doesNotContain("first line");
+    }
+
+    @Test
+    void secretsAreRedactedInCommandsAndOutputBeforeAnythingIsSent() {
+        AiService s = service(4000);
+        AiService.Context c = s.context(List.of(
+                turn("curl -u admin:pw https://alice:s3cret@host/x", "DB_PASSWORD=hunter2\n-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----")));
+        assertThat(c.text()).doesNotContain("s3cret", "hunter2", "abc\n-----END").contains("[redacted]");
+    }
+
+    @Test
+    void noMoreThanTwelveCommandsAndNoneWhenThereAreNone() {
+        AiService s = service(100_000);
+        List<AiService.Turn> turns = new ArrayList<>();
+        for (int i = 1; i <= 30; i++) turns.add(turn("c" + i, "o"));
+        assertThat(s.context(turns).commands()).isEqualTo(AiService.MAX_TURNS);
+        assertThat(s.context(List.of()).text()).isEmpty();
+        assertThat(s.context(null).commands()).isZero();
+    }
+
+    @Test
+    void suggestedCommandsComeOnlyFromShortFencedBlocks() {
+        String md = "Try this:\n```sh\ndf -h /var\n$ du -xh /var --max-depth=1\n# a comment\n```\nand not this script:\n```bash\nfor f in *; do\n  echo $f\ndone\nls\n```\n";
+        assertThat(AiService.commandsIn(md)).containsExactly("df -h /var", "du -xh /var --max-depth=1");
+    }
+
+    @Test
+    void suggestionsAreCappedDedupedAndRefuseContinuationsAndControlCharacters() {
+        String md = "```sh\nls\nls\npwd\n```\n```\nid\nfoo \\\n```\n```sh\nuname -a\n```\n```sh\nwhoami\n```";
+        assertThat(AiService.commandsIn(md)).containsExactly("ls", "pwd", "id"); // duplicates dropped, a continuation line refused, at most three
+        assertThat(AiService.commandsIn("```sh\n" + "x".repeat(400) + "\n```")).isEmpty();
+        assertThat(AiService.commandsIn("no code here")).isEmpty();
+    }
+
+    @Test
+    void withoutAKeyThereIsNoAssistantAndAskingSaysSo() {
+        AiService off = new AiService(null, null, "", "https://api.deepseek.com", "deepseek-chat", Duration.ofSeconds(5), 0.2, 100, 8192, 2000, 50, 30, 4);
+        assertThat(off.enabled()).isFalse();
+        assertThat(off.endpoint()).isNull();
+        assertThatThrownBy(() -> off.ask("someone", true, "h", "why?", List.of()))
+                .isInstanceOf(AiFailure.class).extracting(e -> ((AiFailure) e).kind).isEqualTo(AiFailure.Kind.NOT_CONFIGURED);
+    }
+}

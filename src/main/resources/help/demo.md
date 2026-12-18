@@ -6,6 +6,7 @@ Demo machines are throwaway Linux machines to try Shellogue on: you get one from
 - It has no internet access, and nothing on it is kept. It is thrown away when it has sat idle for a while, and **Reset** gives you a fresh one.
 - Your demo lasts 24 hours from when you first used the link, and the link keeps working until then.
 - Your home folder has a `README.md`, `servers.csv` and `metrics.json` to try [`/visual`](help:visual) on: `cat README.md`, `cat servers.csv`, `cat metrics.json`. `df -hl` shows several filesystems.
+- The AI assistant works here with your recent commands as context, up to 50 questions on a demo account. Try `df -h` and then `? what is using the disk`.
 - If every machine is in use you wait in a queue and are connected as soon as one is free.
 
 Start with `/visual`, then `df -hl`. [`/help`](help:index) has the rest.
