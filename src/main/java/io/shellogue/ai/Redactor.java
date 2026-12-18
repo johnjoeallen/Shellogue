@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
  * catches the shapes secrets usually have (private key blocks, password and token assignments, well-known key formats,
  * credentials inside URLs, authorization headers), and cannot know that an ordinary-looking line is sensitive.
  */
-final class Redactor {
+public final class Redactor {
 
     static final String MARK = "[redacted]";
 
@@ -38,7 +38,7 @@ final class Redactor {
 
     private Redactor() { }
 
-    static String clean(String text) {
+    public static String clean(String text) {
         if (text == null || text.isEmpty()) return "";
         String out = text;
         for (Rule r : RULES) out = r.pattern().matcher(out).replaceAll(r.replacement());

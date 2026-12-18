@@ -53,7 +53,7 @@ class AiController {
 
     record Earlier(String question, String answer) { }
 
-    record Request(String question, Boolean shell, String host, List<Item> history, List<Earlier> chat) { }
+    record Request(String question, Boolean shell, String host, List<Item> history, List<Earlier> chat, String conversation) { }
 
     private record Sending(AiService.Sent sent, String endpoint, String model) { }
 
@@ -62,8 +62,10 @@ class AiController {
     private final AiService ai;
     private final Visualiser visual;
     private final AuditService audit;
+    private final io.shellogue.ssh.Transcript transcript;
 
-    AiController(AiService ai, Visualiser visual, AuditService audit) {
+    AiController(AiService ai, Visualiser visual, AuditService audit, io.shellogue.ssh.Transcript transcript) {
+        this.transcript = transcript;
         this.ai = ai;
         this.visual = visual;
         this.audit = audit;
@@ -158,6 +160,7 @@ class AiController {
                     done.put("provider", Map.of("endpoint", a.endpoint(), "model", a.model()));
                     if (a.remaining() != null) done.put("remaining", a.remaining());
                     send(out, res, "done", done);
+                    transcript.recordAi(user, conversationId(body.conversation()), body.question(), a.text(), a.commands());
                     return;
                 } else if (event instanceof AiFailure f) {
                     if (out == null) fail(res, statusOf(f.kind), f.kind, f.getMessage());
@@ -197,5 +200,13 @@ class AiController {
         res.setContentType("application/json");
         res.setCharacterEncoding("UTF-8");
         res.getOutputStream().write(JSON.writeValueAsString(Map.of("kind", kind.name().toLowerCase(), "message", message)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static java.util.UUID conversationId(String s) {
+        try {
+            return s == null || s.isBlank() ? null : java.util.UUID.fromString(s);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 }

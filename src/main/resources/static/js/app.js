@@ -146,7 +146,7 @@ async function runAi(conv, question) {
   state.aiPanel = true;
   renderAiPanel();
   try {
-    const r = await fetch('/api/ai', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ question, shell: state.aiShell, host: conv.host, chat: earlier, history: state.aiShell ? aiHistory(conv) : [] }) });
+    const r = await fetch('/api/ai', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ question, shell: state.aiShell, host: conv.host, chat: earlier, history: state.aiShell ? aiHistory(conv) : [], conversation: conv.live ? conv.serverId : undefined }) });
     if (!r.ok) { // refused before anything was asked: a plain JSON error
       const body = await r.json().catch(() => ({}));
       entry.status = 'error';
@@ -325,7 +325,7 @@ function aiEntry(conv, e) {
   const earlier = s.exchanges ? `${s.exchanges} earlier ${s.exchanges === 1 ? 'exchange' : 'exchanges'}` : '';
   const shell = s.shell ? `your last ${s.commands} command${s.commands === 1 ? '' : 's'} and their output (${Math.max(1, Math.round(s.bytes / 1024))} KB, secrets removed)` : '';
   const parts = [earlier, shell].filter(Boolean);
-  const sent = parts.length
+  const sent = ans.restored ? 'From an earlier session. What was sent with this question is not kept.' : parts.length
     ? `Sent with your question: ${parts.join(' and ')}${s.shell ? '' : ', and no shell commands or output'} to ${aiWhere()}.`
     : `Only your question was sent to ${aiWhere()}.`;
   card.append(h('div', { class: 'ai-foot muted' },
@@ -443,6 +443,14 @@ const handlers = {
     note(c, `History${q ? ` matching "${q}"` : ''}`, shown.length
       ? () => h('div', { class: 'history' }, shown.map((e) => historyRow(c, e)))
       : 'No matches.');
+  },
+  forget: async (c) => {
+    if (c.live) {
+      const r = await fetch(`/api/conversations/${encodeURIComponent(c.serverId)}/transcript`, { method: 'DELETE', headers: csrfHeaders() }).catch(() => null);
+      if (!r || !r.ok) return note(c, 'Not forgotten', 'The saved history could not be deleted. Try again.', 'error');
+    }
+    c.blocks = []; c.aiThread = []; c.watches.forEach(stopWatch); state.selected = null; render(); renderAiPanel();
+    note(c, 'History deleted', 'This chat was cleared and its saved history deleted. The audit log is not affected.');
   },
   clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
   keys: () => { state.view = 'keys'; render(); },
@@ -1719,6 +1727,37 @@ function openLive(c) {
   if (c.status === 'new' || c.status === 'disconnected') attach(c);
 }
 
+/**
+ * Shows what was done in a chat before (a restart of the server, a new sign-in, a reload) above a line saying what is and is not
+ * back. Only text returns: the shell is a new process, so its working directory and variables are not restored. A failure to
+ * fetch it is not a failure to open the chat.
+ */
+async function restoreTranscript(c, attached) {
+  let t;
+  try {
+    const r = await fetch(`/api/conversations/${encodeURIComponent(c.serverId)}/transcript`, { cache: 'no-store' });
+    if (!r.ok) return;
+    t = await r.json();
+  } catch (e) { return; }
+  if (!t.entries?.length) return;
+  for (const e of t.entries) {
+    if (e.kind === 'ai') {
+      aiThread(c).push({ question: e.question, status: 'done', answer: { text: e.text, dataset: e.dataset, commands: e.commands || [], restored: true } });
+    } else {
+      addBlock(c, { type: 'cmd', text: e.cmd });
+      addBlock(c, { type: 'out', cmd: e.cmd, host: c.host, raw: e.raw, exit: e.exit, started: new Date(e.at), durationMs: e.ms ?? 0, running: false,
+        dataset: e.dataset || null, view: 'raw', replay: true, truncated: !!e.truncated });
+    }
+  }
+  const commands = t.entries.filter((e) => e.kind === 'command').length;
+  if (commands || aiThread(c).length) {
+    note(c, attached ? 'Earlier in this chat' : 'The shell was restarted',
+      attached
+        ? `The commands above ran before this page was loaded. The shell is the same one, so its working directory and variables are still in place.`
+        : `The commands above ran in an earlier shell, which has ended. They are shown for reference: the working directory, variables and anything that was running were not restored. History is kept for ${t.retentionDays} days.`);
+  }
+}
+
 async function loadLive() {
   const [hosts, convs] = await Promise.all([
     fetch('/api/hosts', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
@@ -1731,6 +1770,7 @@ async function loadLive() {
   state.conversations = [];
   workspaces.clear();
   for (const c of convs) addLive(c);
+  await Promise.all(convs.map((j) => restoreTranscript(state.conversations.find((x) => x.serverId === j.id), j.attached)));
   return true;
 }
 

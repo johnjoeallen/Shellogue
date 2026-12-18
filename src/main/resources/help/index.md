@@ -37,7 +37,7 @@ Turn drawing on with [`/visual`](help:visual). Then `df -h`, `free`, `lsblk -J`,
 
 ## Everything else
 
-[`/clear`](help:clear), [`/wrap`](help:wrap), [`/timestamps`](help:timestamps), [`/keys`](help:keys), [`/watch`](help:watch), [`/stop`](help:stop) and [`/ai`](help:ai). If you are on a demo machine, read [demo machines](help:demo).
+[`/clear`](help:clear), [`/forget`](help:forget), [`/wrap`](help:wrap), [`/timestamps`](help:timestamps), [`/keys`](help:keys), [`/watch`](help:watch), [`/stop`](help:stop) and [`/ai`](help:ai). If you are on a demo machine, read [demo machines](help:demo).
 
 ## Every command
 
@@ -64,7 +64,8 @@ Turn drawing on with [`/visual`](help:visual). Then `df -h`, `free`, `lsblk -J`,
 | [`/pin`](help:pin) | Pin selected output to the dashboard |
 | [`/export csv`](help:export) | Export selected structured output |
 | [`/history [text]`](help:history) | Search past commands; open one to see its output, or show it again |
-| [`/clear`](help:clear) | Clear the visible conversation (audit history is kept) |
+| [`/clear`](help:clear) | Clear the visible conversation (the saved history and audit log are kept) |
+| [`/forget`](help:forget) | Clear this chat and delete its saved history, so it does not come back after a restart |
 | [`/keys`](help:keys) | Manage SSH identities and host profiles |
 | [`/ai [on\|off\|chat\|shell\|panel]`](help:ai) | Turn the AI assistant on or off, choose whether it sees your shell, show its panel |
 | [`/wrap`](help:wrap) | Toggle line wrapping |

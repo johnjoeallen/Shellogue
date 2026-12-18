@@ -56,7 +56,9 @@ Each conversation owns one persistent remote shell, so the working directory, en
   production
 ```
 
-You can switch conversations without closing the remote sessions. A lost connection or restart may end the shell state; the history stays, and the interface says plainly when the live shell is no longer attached.
+You can switch conversations without closing the remote sessions. A lost connection or restart ends the shell state. The chat's history stays and comes back (see below), and the interface says plainly when the live shell is no longer attached.
+
+**Saved history.** Each chat's commands, their output and your questions to the AI assistant with its answers are saved on the server, so a chat is still there after a restart, a reload or a new sign-in. It is shown above a line saying the shell was restarted: only text comes back, never the shell, so the working directory, variables and anything that was running are gone. Output has secrets removed first (the same redaction the AI assistant gets) and is cut at 64 KB a command; a chat keeps about 2 MB, oldest first out; entries are deleted after 30 days, with the chat when it is closed, and by `/forget`. Demo accounts are never saved. `SHELLOGUE_TRANSCRIPT_RETENTION_DAYS` changes the 30 days, and `0` turns saving off.
 
 ### Visualisation
 
@@ -126,7 +128,7 @@ Planned recipes: `ss`, `du`, `vmstat`, `docker ps`, `docker stats`, `systemctl`,
 
 ### Slash commands
 
-`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/title` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/images` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
+`/help` `/hosts` `/connect` `/disconnect` `/sessions` `/chat` `/title` `/forget` `/visual` `/man` `/info` `/terminal` `/chart` `/table` `/tree` `/render` `/images` `/watch` `/stop` `/pin` `/export` `/history` `/clear` `/keys` `/ai` `/wrap` `/timestamps`, with `/upload` and `/download` planned. These are application features, not shell commands.
 
 ### Help: /help
 
@@ -234,7 +236,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md) and the deci
 - **Version display.** The running build is shown in the sidebar, and open pages notice when a newer version has been deployed.
 - **SSH test harness.** A key-only OpenSSH target with password login disabled, under `harness/`.
 
-Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, storing command output (only the conversation list is kept, so reloading the page loses output), `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
+Not built yet: the separate signer and approval flow, passkeys, off-host shipping of the audit log, `/watch` and dashboards on live hosts, SFTP, multi-host operations and the AI layer. Stop on a live command restarts the shell, so its working directory and environment are reset.
 
 **Known issue.** Changing `SHELLOGUE_SECRET` makes every stored per-user SSH key unreadable, and the failure looks like "The host refused the key for ... The public key may not be installed". It should say the secret changed, or the application should refuse to start with a clear message. Until it is fixed, keep the secret stable; after a change, each user's new public key has to be installed on their hosts again.
 
@@ -278,6 +280,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | Secure session cookie | `SESSION_COOKIE_SECURE` | `true` |
 | Key for encrypting stored SSH private keys (set a long random value) | `SHELLOGUE_SECRET` | unset (random per start, so keys are replaced on restart) |
 | Allow SSH to loopback addresses (development, tests) | `SHELLOGUE_ALLOW_LOOPBACK` | `false` |
+| Days a chat's saved history is kept (`0` turns saving off) | `SHELLOGUE_TRANSCRIPT_RETENTION_DAYS` | `30` |
 | Extra WebSocket origins allowed to open the shell socket (comma-separated patterns; needed behind the Ignition proxy) | `SHELLOGUE_ALLOWED_ORIGINS` | same-origin only (`.env` lists the Ignition zone hosts) |
 | Temporary default admin | `SHELLOGUE_DEFAULT_ADMIN` | `true` |
 | Reset a lost admin password for one start (then remove it) | `SHELLOGUE_RESET_ADMIN` | `false` |
