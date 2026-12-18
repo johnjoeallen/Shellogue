@@ -18,8 +18,8 @@ body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .ver { flex: none; padding: 10px 8px 0; font: 12px var(--mono); color: var(--muted); }
 .app { display: grid; grid-template-columns: 230px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .app.has-help { grid-template-columns: 230px minmax(0, 1fr) minmax(320px, 40%); }
-.app.has-ai { grid-template-columns: 230px minmax(320px, 36%) minmax(0, 1fr); }
-.app.has-ai.has-help { grid-template-columns: 230px minmax(300px, 28%) minmax(0, 1fr) minmax(300px, 32%); }
+.app.has-ai { grid-template-columns: 230px minmax(0, 1fr) minmax(320px, 36%); }
+.app.has-ai.has-help { grid-template-columns: 230px minmax(0, 1fr) minmax(300px, 28%) minmax(300px, 30%); }
 .sidebar { background: var(--side); padding: 18px 12px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 #nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .brand, .who { flex: none; }
@@ -240,7 +240,8 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
 .help-missing { color: var(--yellow); }
 @media (max-width: 1100px) {
   .app.has-ai, .app.has-ai.has-help, .app.has-help { grid-template-columns: 230px minmax(0, 1fr); }
-  .app.has-ai .ai-panel { position: fixed; top: 0; left: 0; bottom: 0; width: min(480px, 92vw); z-index: 20; box-shadow: 12px 0 32px rgba(0, 0, 0, .5); }
+  .app.has-ai .ai-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(480px, 92vw); z-index: 20; box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
+  .app.has-help .help-panel { z-index: 21; }
   .app.has-help .help-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); z-index: 20; box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
 }
 @media (max-width: 720px) { .app.has-help, .app.has-ai, .app.has-ai.has-help { grid-template-columns: minmax(0, 1fr); } }
@@ -279,8 +280,8 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
 th.doc-cell { background: var(--panel-2); }
 .doc-center { text-align: center; } .doc-right { text-align: right; }
 
-/* The AI panel left of the chat: the assistant's answers, out of the chat's flow */
-.ai-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--side); border-right: 1px solid var(--line); }
+/* The AI panel right of the chat, before the manual panel: the assistant's answers, out of the chat's flow */
+.ai-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--side); border-left: 1px solid var(--line); }
 .ai-panel[hidden] { display: none; }
 .ai-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .ai-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 16px; }

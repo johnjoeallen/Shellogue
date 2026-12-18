@@ -1,6 +1,6 @@
 # /ai [on|off|chat|shell|panel]
 
-The AI assistant answers a question that starts with `?`, for example `? why is /var full`. The question and the answer appear in the **AI panel** to the left of the chat, so the chat keeps only your commands and their output. `/ai` controls the assistant, and so do the two buttons at the bottom of the window.
+The AI assistant answers a question that starts with `?`, for example `? why is /var full`. The question and the answer appear in the **AI panel** to the right of the chat, so the chat keeps only your commands and their output. `/ai` controls the assistant, and so do the two buttons at the bottom of the window.
 
 - `/ai on` and `/ai off` turn the assistant on or off. With `/ai` alone it switches. While it is off, `?` sends nothing. This is the **AI on / AI off** button.
 - `/ai chat` and `/ai shell` choose what goes with a question. This is the **Context** button, which shows while AI is on.
