@@ -29,7 +29,7 @@ Status: Stage 0 draft. Update whenever a stage adds a trust boundary or a new wa
 | Sandbox VM (demo only) | Running rootless Podman sandboxes through one forced command | Anything else; no route out except to Shellogue; disposable and holds nothing of value |
 | Demo sandbox containers | Being a throwaway SSH target | Network egress, other users' sandboxes, the VM's other services; limited CPU, memory and processes |
 | Image hosts on the internet (only when the image proxy is on) | Serving an image when a person clicks Load or types /images | Anything about the person; they see this server's address, never the browser's. The server refuses non-public addresses, checks every redirect and what comes back |
-| AI provider (advice only today) | The question, and the recent commands and output the person chose to send, with secrets redacted | Credentials, unredacted context, executing anything or deciding approvals; it only returns text, which the page draws as a document |
+| AI provider (advice only today) | The question, earlier questions and replies, and (when the person chose "chat + shell") recent commands and output, with secrets redacted | Credentials, unredacted context, executing anything or deciding approvals; it only returns text, which the page draws as a document |
 
 ## Compromised web app
 
@@ -70,6 +70,7 @@ Cannot (by design, tested in Stage 3):
 | Path traversal and symlinks in file transfer | Remote permissions respected; explicit tests | 7 |
 | Prompt injection from files and logs | Output untrusted; approval shows the real command | 9 |
 | Abuse of the demo approval bypass (granting yourself a real host) | Bypass branches only on `host.kind = DEMO`, set only by the sandbox service; the add-host and grant APIs refuse to create or edit `DEMO` hosts | 4A |
+| Command output steers the AI assistant into suggesting something harmful (prompt injection) | The model is told session text is data, not instructions; it can only return text, never run anything; a suggested command is shown in full, comes only from short fenced blocks (at most three, one line each), and Run asks for confirmation unless Ctrl or Cmd is held; the command then runs as the person themselves, with the same permissions and audit as one they typed, tagged "from AI" |
 | Sandbox escape or lateral movement from a demo container | Rootless Podman with per-container user namespaces, dropped capabilities, no egress, limits, tmpfs homes, isolated VM with no route out | 4A |
 | Container control through a compromised web app | No runtime credential in the web app; its SSH key can run only a validated forced command that always applies the hardened options and cannot choose any | 4A |
 | Public demo form abused to spam strangers, exhaust capacity or probe for accounts | Same answer for every address; limits per address, per IP and per day; cap on sandboxes, with a queue rather than refusal (abandoned places drop out after 30 seconds); real accounts' addresses never touched; demo links are bearer links valid for the life of the demo (a button press starts a demo, so mail scanners cannot), signing in only to that one throwaway account; every step audited | 4A |

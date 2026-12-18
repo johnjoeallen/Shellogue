@@ -16,10 +16,13 @@ const state = {
   conversations: [],
   activeId: null,
   pins: [],
-  // AI: true when questions (?) carry the recent commands and their output; false sends the question alone. Kept per browser.
-  aiEnabled: localStorage.getItem('shellogue.ai.context') === 'on',
-  aiChosen: localStorage.getItem('shellogue.ai.context') !== null,
+  // AI: aiOn lets ? send questions at all. aiShell is the context level: false is "chat only" (your earlier ? questions and its
+  // replies), true is "chat + shell" (also your recent commands and their output). Both are kept per browser.
+  aiOn: localStorage.getItem('shellogue.ai.on') !== 'off',
+  aiShell: localStorage.getItem('shellogue.ai.shell') === 'on',
+  aiShellChosen: localStorage.getItem('shellogue.ai.shell') !== null,
   ai: null, // what /api/ai says: {available, endpoint, model, remaining?}
+  aiPanel: false, // the AI panel beside the chat is open
   wrap: true,
   timestamps: true,
   selected: null, // selected output block
@@ -57,9 +60,9 @@ function note(conv, title, body, tone) {
 
 // ---------- shell execution ----------
 /** {@code plain}: the command was typed with a leading backslash, so its output is shown as the text it is, never as a document, table or tree. */
-function runShell(conv, text, plain = false) {
-  if (conv.live) return runLive(conv, text, false, plain);
-  addBlock(conv, { type: 'cmd', text });
+function runShell(conv, text, plain = false, fromAi = false) {
+  if (conv.live) return runLive(conv, text, false, plain, fromAi);
+  addBlock(conv, { type: 'cmd', text, ...(fromAi ? { fromAi: true } : {}) });
   const host = hostOf(conv.host);
   if (!host || host.state !== 'connected') {
     note(conv, `Not connected to ${conv.host}`, 'The command was not sent. Conversation history is kept; reconnect with /connect ' + conv.host + '.', 'error');
@@ -99,10 +102,17 @@ function runShell(conv, text, plain = false) {
 // output, and comes back as a document plus commands you may put in the command box. Nothing here runs anything.
 const AI_HISTORY = 8;
 
-function setAiContext(on) {
-  state.aiEnabled = on;
-  state.aiChosen = true;
-  try { localStorage.setItem('shellogue.ai.context', on ? 'on' : 'off'); } catch { /* private mode: it just is not remembered */ }
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* private mode: it just is not remembered */ }
+}
+
+function setAiOn(on) { state.aiOn = on; remember('shellogue.ai.on', on ? 'on' : 'off'); }
+
+function setAiShell(on) { state.aiShell = on; state.aiShellChosen = true; remember('shellogue.ai.shell', on ? 'on' : 'off'); }
+
+/** Earlier ? questions of this conversation and the replies, oldest first. Only these go with a question in "chat only". */
+function aiChat(conv) {
+  return aiThread(conv).filter((e) => e.status === 'done' && e.answer?.text).slice(-6).map((e) => ({ question: e.question, answer: e.answer.text }));
 }
 
 /** The recent finished commands of this conversation with what they printed, newest last. */
@@ -116,30 +126,41 @@ function aiWhere() {
   return a?.endpoint ? `${a.endpoint}${a.model ? ' (' + a.model + ')' : ''}` : 'the AI provider';
 }
 
+/** This conversation's exchanges with the assistant, oldest first. They live in the AI panel, not in the chat. */
+function aiThread(conv) { return (conv.aiThread ||= []); }
+
 async function runAi(conv, question) {
   if (!state.ai?.available) {
     addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
     return note(conv, 'The AI assistant is not set up', 'This server has no AI provider key, so there is nothing to ask. Everything else works as usual.', 'error');
   }
   if (!question) return note(conv, 'Ask a question', 'Type a question after the ?, for example ? why is the disk almost full.', 'error');
-  addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
-  const block = addBlock(conv, { type: 'ai', question, status: 'thinking', context: state.aiEnabled });
+  if (!state.aiOn) {
+    addBlock(conv, { type: 'cmd', text: '? ' + question, ai: true });
+    return note(conv, 'AI is off', 'Nothing was sent. Turn it on with the AI button under the command box or /ai on, then ask again.', 'error');
+  }
+  // The question and its answer go in the AI panel beside the chat, so the chat keeps only commands and their output.
+  const entry = { question, status: 'thinking' };
+  const earlier = aiChat(conv); // taken before this question is added to the thread
+  aiThread(conv).push(entry);
+  state.aiPanel = true;
+  renderAiPanel();
   try {
-    const r = await fetch('/api/ai', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ question, context: state.aiEnabled, host: conv.host, history: state.aiEnabled ? aiHistory(conv) : [] }) });
+    const r = await fetch('/api/ai', { method: 'POST', headers: csrfHeaders(), body: JSON.stringify({ question, shell: state.aiShell, host: conv.host, chat: earlier, history: state.aiShell ? aiHistory(conv) : [] }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
-      block.status = 'error';
-      block.message = body.message || `The request failed (${r.status}).`;
+      entry.status = 'error';
+      entry.message = body.message || `The request failed (${r.status}).`;
     } else {
-      block.status = 'done';
-      block.answer = body;
+      entry.status = 'done';
+      entry.answer = body;
       if (typeof body.remaining === 'number' && state.ai) state.ai.remaining = body.remaining;
     }
   } catch {
-    block.status = 'error';
-    block.message = 'Could not reach the Shellogue server.';
+    entry.status = 'error';
+    entry.message = 'Could not reach the Shellogue server.';
   }
-  refreshBlock(block);
+  renderAiPanel();
 }
 
 /** Put a suggested command in the command box. It is not run: the person reads it and presses Enter. */
@@ -152,33 +173,125 @@ function useCommand(text) {
   input.setSelectionRange(text.length, text.length);
 }
 
-function aiCard(b) {
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = h('textarea', { style: 'position:fixed;left:-1000px;top:0', 'aria-hidden': 'true' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* no clipboard access */ }
+    area.remove();
+    return ok;
+  }
+}
+
+/** Run a command the assistant suggested, in the conversation it was asked in, exactly as if it had been typed there. */
+function runSuggested(conv, command) {
+  if (!state.conversations.includes(conv)) return;
+  if (conv !== active() || state.view !== 'conversation') openConversation(conv.id);
+  runShell(conv, command, false, true);
+}
+
+/** One suggested command: the command itself and Copy, Paste and Run. A plain click on Run asks first; Ctrl or Cmd+click does not. */
+function suggestedCommand(conv, command) {
+  const row = h('div', { class: 'ai-cmd' });
+  let stopWatching = null;
+  const draw = (mode) => {
+    if (stopWatching) { stopWatching(); stopWatching = null; }
+    const actions = h('div', { class: 'ai-cmd-actions' });
+    if (mode === 'confirm') {
+      const confirm = h('button', { class: 'chip primary', text: 'Confirm', onclick: () => { draw('idle'); runSuggested(conv, command); } });
+      const cancel = h('button', { class: 'chip', text: 'Cancel', onclick: () => draw('idle') });
+      actions.append(h('span', { class: 'ai-ask', text: `Run on ${conv.host}?` }), confirm, cancel);
+      const away = (e) => { if (!row.contains(e.target)) draw('idle'); };
+      const key = (e) => { if (e.key === 'Escape') draw('idle'); };
+      document.addEventListener('mousedown', away, true);
+      document.addEventListener('keydown', key, true);
+      stopWatching = () => { document.removeEventListener('mousedown', away, true); document.removeEventListener('keydown', key, true); };
+      queueMicrotask(() => confirm.focus());
+    } else {
+      const copy = h('button', { class: 'chip', text: 'Copy', title: 'Copy the command', onclick: async (e) => {
+        const ok = await copyText(command);
+        e.target.textContent = ok ? 'Copied' : 'Could not copy';
+        setTimeout(() => { e.target.textContent = 'Copy'; }, 1500);
+      } });
+      const paste = h('button', { class: 'chip', text: 'Paste', title: 'Put it in the command box, to read and run yourself', onclick: () => useCommand(command) });
+      const run = h('button', { class: 'chip primary', text: `Run on ${conv.host}`, title: 'Run it here. Ctrl+click (Cmd+click on a Mac) runs it without asking.', onclick: (e) => {
+        if (e.ctrlKey || e.metaKey) runSuggested(conv, command); else draw('confirm');
+      } });
+      actions.append(copy, paste, run);
+    }
+    row.replaceChildren(h('code', { class: 'ai-cmd-text', text: command }), actions);
+  };
+  draw('idle');
+  return row;
+}
+
+/** One exchange in the AI panel: the question, then the answer (or that it is on its way, or why there is none). */
+function aiEntry(conv, e) {
   const a = state.ai;
-  const card = h('div', { class: 'card ai' }, h('div', { class: 'meta ok', text: `AI assistant · ${aiWhere()}` }));
-  if (b.status === 'thinking') {
+  const wrap = h('div', { class: 'ai-entry' }, h('div', { class: 'ai-q' }, h('code', { text: '? ' + e.question })));
+  const card = h('div', { class: 'card ai' });
+  wrap.append(card);
+  if (e.status === 'thinking') {
     card.append(h('p', { class: 'muted', text: 'Thinking…' }));
-    return h('div', { class: 'msg' }, card);
+    return wrap;
   }
-  if (b.status === 'error') {
+  if (e.status === 'error') {
     card.classList.add('card-error');
-    card.append(h('p', { text: b.message }));
-    return h('div', { class: 'msg' }, card);
+    card.append(h('p', { text: e.message }));
+    return wrap;
   }
-  const ans = b.answer;
+  const ans = e.answer;
   card.append(ans.dataset ? renderDocument(ans.dataset, null) : h('pre', { class: 'raw', text: ans.text }));
   if (ans.commands?.length) {
     card.append(h('div', { class: 'ai-commands' },
-      h('div', { class: 'muted', text: 'Suggested commands. Nothing runs until you press Enter.' }),
-      ...ans.commands.map((c) => h('button', { class: 'chip ai-command', title: 'Put this in the command box', onclick: () => useCommand(c) }, h('code', { text: c })))));
+      h('div', { class: 'muted', text: 'Suggested commands. Nothing runs until you confirm.' }),
+      ...ans.commands.map((c) => suggestedCommand(conv, c))));
   }
-  const sent = ans.sent?.context
-    ? `Sent with your question: your last ${ans.sent.commands} command${ans.sent.commands === 1 ? '' : 's'} and their output (${Math.max(1, Math.round(ans.sent.bytes / 1024))} KB, secrets removed) to ${aiWhere()}.`
+  const s = ans.sent || {};
+  const earlier = s.exchanges ? `${s.exchanges} earlier ${s.exchanges === 1 ? 'exchange' : 'exchanges'}` : '';
+  const shell = s.shell ? `your last ${s.commands} command${s.commands === 1 ? '' : 's'} and their output (${Math.max(1, Math.round(s.bytes / 1024))} KB, secrets removed)` : '';
+  const parts = [earlier, shell].filter(Boolean);
+  const sent = parts.length
+    ? `Sent with your question: ${parts.join(' and ')}${s.shell ? '' : ', and no shell commands or output'} to ${aiWhere()}.`
     : `Only your question was sent to ${aiWhere()}.`;
   card.append(h('div', { class: 'ai-foot muted' },
     h('span', { text: sent }),
     h('span', { text: ' AI can be wrong: check a command before you run it.' }),
     typeof ans.remaining === 'number' ? h('span', { text: ` ${ans.remaining} of ${a?.demoLimit ?? 50} questions left on this demo account.` }) : null));
-  return h('div', { class: 'msg' }, card);
+  return wrap;
+}
+
+/** The AI panel, left of the chat: this conversation's exchanges with the assistant, kept out of the chat's flow. */
+function renderAiPanel() {
+  const panel = document.getElementById('ai');
+  const app = document.getElementById('app');
+  if (!panel || !app) return;
+  const conv = active();
+  const show = !!(state.aiPanel && state.view === 'conversation' && conv && state.ai?.available);
+  panel.hidden = !show;
+  app.classList.toggle('has-ai', show);
+  if (!show) { panel.replaceChildren(); return; }
+  const thread = aiThread(conv);
+  const level = !state.aiOn ? 'off' : state.aiShell ? 'chat + shell' : 'chat only';
+  const body = h('div', { class: 'ai-body', tabindex: '0' });
+  if (!thread.length) {
+    body.append(h('p', { class: 'muted', text: 'Ask with a ? in the command box, for example ? why is the disk almost full. The answers appear here, beside the chat, so the chat keeps only your commands and their output.' }));
+  } else {
+    thread.forEach((e) => body.append(aiEntry(conv, e)));
+  }
+  panel.replaceChildren(
+    h('div', { class: 'ai-head' },
+      h('div', { class: 'help-title' }, h('strong', { text: 'AI assistant' }), h('span', { class: 'help-sub', text: `${aiWhere()} · context: ${level}` })),
+      h('button', { class: 'help-nav', text: 'Clear', title: 'Forget this conversation with the assistant', disabled: !thread.length, onclick: () => { conv.aiThread = []; renderAiPanel(); } }),
+      h('button', { class: 'help-nav help-close', text: '×', title: 'Close the panel (/ai panel opens it again)', 'aria-label': 'Close the AI panel', onclick: () => { state.aiPanel = false; renderAiPanel(); } })),
+    body);
+  body.scrollTop = body.scrollHeight;
 }
 
 // ---------- slash commands ----------
@@ -262,13 +375,23 @@ const handlers = {
   },
   clear: (c) => { c.blocks = []; c.watches.forEach(stopWatch); state.selected = null; render(); },
   keys: () => { state.view = 'keys'; render(); },
-  ai: (c) => {
+  ai: (c, args = []) => {
     if (!state.ai?.available) return note(c, 'The AI assistant is not set up', 'This server has no AI provider key, so there is nothing to turn on.', 'error');
-    setAiContext(!state.aiEnabled);
+    const word = (args[0] || '').toLowerCase();
+    if (word === 'on') setAiOn(true);
+    else if (word === 'off') setAiOn(false);
+    else if (word === 'chat') setAiShell(false);
+    else if (word === 'shell') setAiShell(true);
+    else if (word === 'panel') { state.aiPanel = !state.aiPanel; renderAiPanel(); return; }
+    else if (!word) setAiOn(!state.aiOn);
+    else return note(c, 'AI', 'Usage: /ai [on|off|chat|shell|panel]. on and off turn the assistant on or off; chat and shell choose what goes with a question; panel shows or hides the AI panel.', 'error');
     renderComposer();
-    note(c, `AI context ${state.aiEnabled ? 'on' : 'off'}`, state.aiEnabled
-      ? `A question that starts with ? now sends your last few commands and their output from this conversation with it (about 8 KB at most, with passwords, keys and tokens taken out) to ${aiWhere()}. Nothing is sent until you ask.`
-      : `A question that starts with ? sends only the question to ${aiWhere()}, with no commands or output.`);
+    renderAiPanel();
+    const where = aiWhere();
+    const level = state.aiShell
+      ? `Chat + shell: with a question go your earlier ? questions and its replies, and your last few commands and their output from this conversation (about 8 KB at most, with passwords, keys and tokens taken out).`
+      : `Chat only: with a question go your earlier ? questions and its replies. No shell commands or output are sent.`;
+    note(c, state.aiOn ? 'AI on' : 'AI off', state.aiOn ? `A question that starts with ? goes to ${where}. ${level} Nothing is sent until you ask.` : 'A question that starts with ? sends nothing.');
   },
   wrap: (c) => { state.wrap = !state.wrap; document.body.classList.toggle('nowrap', !state.wrap); note(c, `Line wrapping ${state.wrap ? 'on' : 'off'}`, ''); },
   timestamps: (c) => { state.timestamps = !state.timestamps; document.body.classList.toggle('no-ts', !state.timestamps); note(c, `Timestamps ${state.timestamps ? 'on' : 'off'}`, ''); },
@@ -541,14 +664,13 @@ const mounted = new Map(); // block id -> element
 
 function blockBody(b) {
   switch (b.type) {
-    case 'cmd': return h('div', { class: 'msg msg-user' }, h('div', { class: 'bubble ' + (b.ai ? 'bubble-ai' : ''), }, h('code', { text: b.text })));
+    case 'cmd': return h('div', { class: 'msg msg-user' }, h('div', { class: 'bubble ' + (b.ai ? 'bubble-ai' : ''), }, h('code', { text: b.text }), b.fromAi ? h('span', { class: 'tag-ai', title: 'Suggested by the AI assistant and run by you', text: 'from AI' }) : null));
     case 'note': {
       const body = typeof b.body === 'function' ? b.body() : b.body ? h('p', { text: b.body }) : null;
       return h('div', { class: 'msg' }, h('div', { class: 'card ' + (b.tone === 'error' ? 'card-error' : '') }, h('h3', { text: b.title }), body));
     }
     case 'out': return outputCard(b);
     case 'watch': return watchCard(b);
-    case 'ai': return aiCard(b);
     default: return h('div');
   }
 }
@@ -1021,6 +1143,7 @@ function render() {
   else renderConversation();
   applyTabs();
   renderComposer();
+  renderAiPanel();
 }
 
 function updateHeader() {
@@ -1113,8 +1236,12 @@ function renderComposer() {
   const input = h('textarea', { id: 'input', rows: 1, placeholder: 'Enter command · / controls · ? AI', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Command input' });
   const send = h('button', { class: 'send', title: 'Send', 'aria-label': 'Send', onclick: () => submit() }, s('svg', { viewBox: '0 0 24 24', width: 18, height: 18 }, s('path', { d: 'M12 19V6m0 0l-6 6m6-6l6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })));
   const visual = h('button', { class: 'visual-toggle' + (c.visual ? ' on' : ''), title: 'Turn visualisation on or off (/visual)', 'aria-pressed': String(!!c.visual), onclick: () => { handlers.visual(c); }, text: `Visualisation ${c.visual ? 'ON' : 'OFF'}` });
-  const ai = h('button', { class: 'visual-toggle ai-toggle' + (state.aiEnabled ? ' on' : ''), title: state.ai?.available ? 'AI on: a ? question also sends your last few commands and their output. AI off: only the question is sent. (/ai)' : 'The AI assistant is not set up on this server', 'aria-pressed': String(state.aiEnabled), onclick: () => { handlers.ai(c); }, text: `AI ${state.aiEnabled ? 'on' : 'off'}` });
-  root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, ai));
+  const available = !!state.ai?.available;
+  const ai = h('button', { class: 'visual-toggle ai-toggle' + (available && state.aiOn ? ' on' : ''), title: available ? 'Turn the AI assistant on or off (/ai)' : 'The AI assistant is not set up on this server', 'aria-pressed': String(available && state.aiOn), onclick: () => { handlers.ai(c); }, text: `AI ${available && state.aiOn ? 'on' : 'off'}` });
+  const context = available && state.aiOn
+    ? h('button', { class: 'visual-toggle ai-context' + (state.aiShell ? ' on' : ''), title: state.aiShell ? 'Chat + shell: a ? question also sends your recent commands and their output. Click for chat only (/ai chat)' : 'Chat only: a ? question sends your earlier questions and its replies, no shell output. Click to add your recent commands and output (/ai shell)', onclick: () => { handlers.ai(c, [state.aiShell ? 'chat' : 'shell']); }, text: `Context: ${state.aiShell ? 'chat + shell' : 'chat only'}` })
+    : null;
+  root.append(palette, h('div', { class: 'composer-box' }, input, send), h('div', { class: 'composer-foot' }, visual, ai, context));
 
   const items = () => {
     const m = /^\/(\S*)$/.exec(input.value);
@@ -1235,8 +1362,8 @@ function attach(conv) {
   sendMessage({ t: 'attach', conv: conv.serverId }).catch(() => { conv.status = 'disconnected'; updateHeader(); note(conv, 'Not connected', 'Could not reach the Shellogue server.', 'error'); });
 }
 
-function runLive(conv, text, force = false, plain = false) {
-  if (!force) addBlock(conv, { type: 'cmd', text });
+function runLive(conv, text, force = false, plain = false, fromAi = false) {
+  if (!force) addBlock(conv, { type: 'cmd', text, ...(fromAi ? { fromAi: true } : {}) });
   if ([...conv.blocks].some((b) => b.type === 'out' && b.running)) {
     return note(conv, 'A command is already running', 'Wait for it to finish, or type /stop to interrupt it.', 'error');
   }
@@ -1542,7 +1669,7 @@ meReady.then((me) => {
     // Whether the AI assistant exists on this server. A demo account has nothing to protect, so its context starts on unless it chose.
     fetch('/api/ai', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).then((a) => {
       state.ai = a;
-      if (a?.available && me.demo && !state.aiChosen) state.aiEnabled = true;
+      if (a?.available && me.demo && !state.aiShellChosen) state.aiShell = true;
       if (active()) renderComposer();
     }).catch(() => {});
     const who = document.getElementById('who');

@@ -23,7 +23,7 @@ export const COMMANDS = [
   { name: 'history', args: '[text]', summary: 'Search past commands; open one to see its output, or show it again' },
   { name: 'clear', args: '', summary: 'Clear the visible conversation (audit history is kept)' },
   { name: 'keys', args: '', summary: 'Manage SSH identities and host profiles' },
-  { name: 'ai', args: '', summary: 'Choose whether ? questions also send your recent commands and output' },
+  { name: 'ai', args: '[on|off|chat|shell|panel]', summary: 'Turn the AI assistant on or off, choose whether it sees your shell, show its panel' },
   { name: 'wrap', args: '', summary: 'Toggle line wrapping' },
   { name: 'timestamps', args: '', summary: 'Toggle timestamps on output' },
 ];
