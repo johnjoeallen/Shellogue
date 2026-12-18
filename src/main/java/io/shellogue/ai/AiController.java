@@ -30,7 +30,9 @@ class AiController {
 
     record Item(String command, String output, Integer exit) { }
 
-    record Request(String question, Boolean context, String host, List<Item> history) { }
+    record Earlier(String question, String answer) { }
+
+    record Request(String question, Boolean shell, String host, List<Item> history, List<Earlier> chat) { }
 
     private final AiService ai;
     private final Visualiser visual;
@@ -59,23 +61,25 @@ class AiController {
     @PostMapping("/api/ai")
     ResponseEntity<Map<String, Object>> ask(Principal p, HttpServletRequest http, @RequestBody Request body) {
         if (!ai.enabled()) return error(HttpStatus.NOT_FOUND, AiFailure.Kind.NOT_CONFIGURED, "The AI assistant is not set up on this server.");
-        boolean withContext = Boolean.TRUE.equals(body.context());
+        boolean shell = Boolean.TRUE.equals(body.shell());
         List<AiService.Turn> turns = new ArrayList<>();
-        if (withContext && body.history() != null) {
+        if (shell && body.history() != null) {
             for (Item i : body.history()) turns.add(new AiService.Turn(i.command(), i.output(), i.exit()));
         }
+        List<AiService.Exchange> chat = new ArrayList<>();
+        if (body.chat() != null) for (Earlier e : body.chat()) chat.add(new AiService.Exchange(e.question(), e.answer()));
         String host = body.host() == null ? "" : body.host();
         try {
-            AiService.Answer a = ai.ask(p.getName(), withContext, host, body.question(), turns);
+            AiService.Answer a = ai.ask(p.getName(), shell, host, body.question(), chat, turns);
             audit.recordQuietly(p.getName(), "ai.ask", host.isBlank() ? "-" : host,
-                    "context " + (a.sent().context() ? a.sent().commands() + " commands, " + a.sent().bytes() + " bytes" : "none")
+                    "chat " + a.sent().exchanges() + " earlier; shell " + (a.sent().shell() ? a.sent().commands() + " commands, " + a.sent().bytes() + " bytes" : "none")
                             + "; question " + body.question().strip().length() + " chars", ClientIp.of(http));
             Map<String, Object> out = new LinkedHashMap<>();
             JsonNode doc = visual.visualise("cat answer.md", OutputSanitizer.clean(a.text()));
             out.put("dataset", doc);
             out.put("text", a.text());
             out.put("commands", a.commands());
-            out.put("sent", Map.of("context", a.sent().context(), "commands", a.sent().commands(), "bytes", a.sent().bytes()));
+            out.put("sent", Map.of("exchanges", a.sent().exchanges(), "shell", a.sent().shell(), "commands", a.sent().commands(), "bytes", a.sent().bytes()));
             out.put("provider", Map.of("endpoint", a.endpoint(), "model", a.model()));
             if (a.remaining() != null) out.put("remaining", a.remaining());
             return ResponseEntity.ok(out);

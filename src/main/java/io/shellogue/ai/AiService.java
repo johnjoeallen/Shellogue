@@ -34,12 +34,16 @@ public class AiService {
     /** One command and what it printed, as the page holds it. */
     public record Turn(String command, String output, Integer exit) { }
 
-    /** What was sent, for telling the person: whether session context went, and how much. */
-    public record Sent(boolean context, int commands, int bytes) { }
+    /** An earlier question to the assistant and its reply, sent again so a follow-up makes sense. */
+    public record Exchange(String question, String answer) { }
+
+    /** What was sent, for telling the person: earlier exchanges, and whether shell commands and output went, and how much. */
+    public record Sent(int exchanges, boolean shell, int commands, int bytes) { }
 
     public record Answer(String text, List<String> commands, Sent sent, String endpoint, String model, Integer remaining) { }
 
     static final int MAX_TURNS = 12;
+    static final int MAX_EXCHANGE_ANSWER = 4_000;
     static final int MAX_COMMAND = 300;
     static final int MAX_ANSWER = 16_000;
     static final int MAX_SUGGESTED = 3;
@@ -60,6 +64,8 @@ public class AiService {
     private final JdbcTemplate jdbc;
     private final AppUserRepository users;
     private final int maxContextBytes;
+    private final int maxExchanges;
+    private final int maxChatBytes;
     private final int maxQuestion;
     private final int demoLimit;
     private final RateLimiter perUser;
@@ -74,20 +80,24 @@ public class AiService {
                      @Value("${shellogue.ai.temperature:0.2}") double temperature,
                      @Value("${shellogue.ai.max-tokens:1024}") int maxTokens,
                      @Value("${shellogue.ai.max-context-bytes:8192}") int maxContextBytes,
+                     @Value("${shellogue.ai.max-chat-exchanges:6}") int maxExchanges,
+                     @Value("${shellogue.ai.max-chat-bytes:6144}") int maxChatBytes,
                      @Value("${shellogue.ai.max-question-chars:2000}") int maxQuestion,
                      @Value("${shellogue.ai.demo-limit:50}") int demoLimit,
                      @Value("${shellogue.ai.requests-per-hour:30}") int perHour,
                      @Value("${shellogue.ai.concurrency:4}") int concurrency) {
         this(jdbc, users, key == null || key.isBlank() ? null : new OpenAiCompatibleProvider(baseUrl, key.strip(), model, timeout, temperature, maxTokens),
-                maxContextBytes, maxQuestion, demoLimit, new RateLimiter(perHour, Duration.ofHours(1)), concurrency);
+                maxContextBytes, maxExchanges, maxChatBytes, maxQuestion, demoLimit, new RateLimiter(perHour, Duration.ofHours(1)), concurrency);
     }
 
-    AiService(JdbcTemplate jdbc, AppUserRepository users, AiProvider provider, int maxContextBytes, int maxQuestion, int demoLimit,
-              RateLimiter perUser, int concurrency) {
+    AiService(JdbcTemplate jdbc, AppUserRepository users, AiProvider provider, int maxContextBytes, int maxExchanges, int maxChatBytes,
+              int maxQuestion, int demoLimit, RateLimiter perUser, int concurrency) {
         this.jdbc = jdbc;
         this.users = users;
         this.provider = provider;
         this.maxContextBytes = maxContextBytes;
+        this.maxExchanges = maxExchanges;
+        this.maxChatBytes = maxChatBytes;
         this.maxQuestion = maxQuestion;
         this.demoLimit = demoLimit;
         this.perUser = perUser;
@@ -103,7 +113,10 @@ public class AiService {
 
     public int demoLimit() { return demoLimit; }
 
-    public Answer ask(String username, boolean withContext, String host, String question, List<Turn> turns) throws AiFailure {
+    /**
+     * @param shell whether the recent shell commands and their output go with the question; the earlier exchanges always do
+     */
+    public Answer ask(String username, boolean shell, String host, String question, List<Exchange> chat, List<Turn> turns) throws AiFailure {
         if (provider == null) throw new AiFailure(AiFailure.Kind.NOT_CONFIGURED, "The AI assistant is not set up on this server.");
         String q = question == null ? "" : question.strip();
         if (q.isEmpty()) throw new AiFailure(AiFailure.Kind.BAD_REQUEST, "Type a question after the ?.");
@@ -121,13 +134,19 @@ public class AiService {
             throw new AiFailure(AiFailure.Kind.BUSY, "The assistant is busy. Try again in a moment.");
         }
         try {
-            Context ctx = withContext ? context(turns) : new Context("", 0, 0);
-            String reply = provider.complete(List.of(
-                    new AiProvider.Message("system", SYSTEM),
-                    new AiProvider.Message("user", prompt(q, withContext, host, ctx.text()))));
+            Context ctx = shell ? context(turns) : new Context("", 0, 0);
+            List<Exchange> earlier = earlierExchanges(chat);
+            List<AiProvider.Message> messages = new ArrayList<>();
+            messages.add(new AiProvider.Message("system", SYSTEM));
+            for (Exchange e : earlier) {
+                messages.add(new AiProvider.Message("user", e.question()));
+                messages.add(new AiProvider.Message("assistant", e.answer()));
+            }
+            messages.add(new AiProvider.Message("user", prompt(q, shell, host, ctx.text())));
+            String reply = provider.complete(messages);
             String text = reply.strip();
             if (text.length() > MAX_ANSWER) text = text.substring(0, MAX_ANSWER) + "\n\n[the answer was cut off]";
-            return new Answer(text, commandsIn(text), new Sent(withContext, ctx.commands(), ctx.bytes()), provider.endpoint(), provider.model(),
+            return new Answer(text, commandsIn(text), new Sent(earlier.size(), shell, ctx.commands(), ctx.bytes()), provider.endpoint(), provider.model(),
                     user.demo() ? remaining(user) : null);
         } catch (AiFailure e) {
             if (counted) refund(user); // a question that was never answered does not use up the allowance
@@ -137,7 +156,30 @@ public class AiService {
         }
     }
 
-    // ---------- the context sent with a question ----------
+    // ---------- the earlier exchanges sent with a question ----------
+
+    /** The newest earlier exchanges that fit, oldest first, redacted and cut to size. Whatever the page sent is limited here. */
+    List<Exchange> earlierExchanges(List<Exchange> chat) {
+        if (chat == null || chat.isEmpty()) return List.of();
+        List<Exchange> recent = chat.size() > maxExchanges ? chat.subList(chat.size() - maxExchanges, chat.size()) : chat;
+        List<Exchange> kept = new ArrayList<>();
+        int used = 0;
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            String q = Redactor.clean(recent.get(i).question() == null ? "" : recent.get(i).question().strip());
+            String a = Redactor.clean(recent.get(i).answer() == null ? "" : recent.get(i).answer().strip());
+            if (q.isEmpty() || a.isEmpty()) continue;
+            if (q.length() > maxQuestion) q = q.substring(0, maxQuestion);
+            if (a.length() > MAX_EXCHANGE_ANSWER) a = a.substring(0, MAX_EXCHANGE_ANSWER) + "\n[cut]";
+            int size = bytes(q) + bytes(a);
+            if (used + size > maxChatBytes) break;
+            used += size;
+            kept.add(new Exchange(q, a));
+        }
+        Collections.reverse(kept);
+        return kept;
+    }
+
+    // ---------- the shell context sent with a question ----------
 
     record Context(String text, int commands, int bytes) { }
 
@@ -166,9 +208,9 @@ public class AiService {
         return new Context(text, parts.size(), bytes(text));
     }
 
-    private static String prompt(String question, boolean withContext, String host, String context) {
-        if (!withContext || context.isEmpty()) {
-            return (withContext ? "No commands have been run in this session yet.\n\n" : "No session output is shared with you.\n\n") + "Question: " + question;
+    private static String prompt(String question, boolean shell, String host, String context) {
+        if (!shell || context.isEmpty()) {
+            return (shell ? "No commands have been run in this session yet.\n\n" : "No shell commands or output are shared with you.\n\n") + "Question: " + question;
         }
         String safe = context.replace("</context>", "<\\/context>");
         return "<context host=\"" + (host == null ? "" : host.replaceAll("[^A-Za-z0-9._-]", "")) + "\">\n" + safe + "</context>\n\nQuestion: " + question;

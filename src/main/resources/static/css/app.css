@@ -18,6 +18,8 @@ body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .ver { flex: none; padding: 10px 8px 0; font: 12px var(--mono); color: var(--muted); }
 .app { display: grid; grid-template-columns: 230px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .app.has-help { grid-template-columns: 230px minmax(0, 1fr) minmax(320px, 40%); }
+.app.has-ai { grid-template-columns: 230px minmax(320px, 36%) minmax(0, 1fr); }
+.app.has-ai.has-help { grid-template-columns: 230px minmax(300px, 28%) minmax(0, 1fr) minmax(300px, 32%); }
 .sidebar { background: var(--side); padding: 18px 12px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 #nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .brand, .who { flex: none; }
@@ -237,10 +239,11 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
 .help-link.external::after { content: "\2197"; font-size: .85em; margin-left: 1px; }
 .help-missing { color: var(--yellow); }
 @media (max-width: 1100px) {
-  .app.has-help { grid-template-columns: 230px minmax(0, 1fr); }
+  .app.has-ai, .app.has-ai.has-help, .app.has-help { grid-template-columns: 230px minmax(0, 1fr); }
+  .app.has-ai .ai-panel { position: fixed; top: 0; left: 0; bottom: 0; width: min(480px, 92vw); z-index: 20; box-shadow: 12px 0 32px rgba(0, 0, 0, .5); }
   .app.has-help .help-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); z-index: 20; box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
 }
-@media (max-width: 720px) { .app.has-help { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .app.has-help, .app.has-ai, .app.has-ai.has-help { grid-template-columns: minmax(0, 1fr); } }
 
 /* A file shown as a document (cat README.md with visualisation on, or /render md) */
 .doc { font: 14px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-wrap: anywhere; max-width: 78ch; }
@@ -276,9 +279,21 @@ button.link { margin-top: 4px; background: none; border: 0; padding: 0; color: #
 th.doc-cell { background: var(--panel-2); }
 .doc-center { text-align: center; } .doc-right { text-align: right; }
 
+/* The AI panel left of the chat: the assistant's answers, out of the chat's flow */
+.ai-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--side); border-right: 1px solid var(--line); }
+.ai-panel[hidden] { display: none; }
+.ai-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.ai-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 16px; }
+.ai-body:focus { outline: none; }
+.ai-entry { display: flex; flex-direction: column; gap: 8px; }
+.ai-q { align-self: flex-end; max-width: 92%; background: #1f3a52; border-radius: 12px 12px 4px 12px; padding: 6px 12px; overflow-wrap: anywhere; }
+.ai-q code { font: 12.5px var(--mono); }
 /* AI assistant answers */
 .card.ai .doc { margin-top: 6px; }
-.ai-commands { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 12px 0 4px; }
-.ai-command { text-align: left; max-width: 100%; overflow-x: auto; white-space: pre; }
-.ai-command code { font: 12.5px var(--mono); }
+.ai-commands { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 4px; }
+.ai-cmd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--panel-2); border-radius: 8px; padding: 6px 8px 6px 12px; }
+.ai-cmd-text { flex: 1 1 260px; min-width: 0; overflow-x: auto; white-space: pre; font: 12.5px var(--mono); }
+.ai-cmd-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ai-ask { font-size: 12.5px; color: var(--muted); }
+.tag-ai { margin-left: 10px; font-size: 11px; color: var(--teal); border: 1px solid var(--teal); border-radius: 999px; padding: 0 7px; vertical-align: middle; }
 .ai-foot { font-size: 12px; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }

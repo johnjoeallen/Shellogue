@@ -59,7 +59,7 @@ class AiDisabledTests {
         assertThat(accounts.changeCredentials(name, created.temporaryPassword(), "", "a long assistant passphrase", "a long assistant passphrase")).isNull();
         MockHttpSession me = (MockHttpSession) mvc.perform(post("/login").with(csrf()).param("username", name).param("password", "a long assistant passphrase")).andReturn().getRequest().getSession();
         mvc.perform(get("/api/ai").session(me)).andExpect(status().isOk()).andExpect(jsonPath("$.available").value(false)).andExpect(jsonPath("$.endpoint").doesNotExist());
-        mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"hi\",\"context\":false}"))
+        mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"hi\",\"shell\":false}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.kind").value("not_configured"));
     }
 }

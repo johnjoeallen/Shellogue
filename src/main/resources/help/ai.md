@@ -1,12 +1,28 @@
-# /ai
+# /ai [on|off|chat|shell|panel]
 
-`/ai` decides what a `?` question carries with it. It does the same as the **AI on** and **AI off** button at the bottom of the window.
+The AI assistant answers a question that starts with `?`, for example `? why is /var full`. The question and the answer appear in the **AI panel** to the left of the chat, so the chat keeps only your commands and their output. `/ai` controls the assistant, and so do the two buttons at the bottom of the window.
 
-- **AI on:** a question that starts with `?` is sent with your last few commands from this conversation and what they printed. At most about 8 KB goes, the newest first, with passwords, keys and tokens taken out before it leaves. The assistant can then answer about what you were just doing.
-- **AI off:** only the question is sent, with no commands or output.
+- `/ai on` and `/ai off` turn the assistant on or off. With `/ai` alone it switches. While it is off, `?` sends nothing. This is the **AI on / AI off** button.
+- `/ai chat` and `/ai shell` choose what goes with a question. This is the **Context** button, which shows while AI is on.
+- `/ai panel` shows or hides the AI panel (the **×** in its corner closes it too, and the next `?` opens it again). **Clear** in the panel forgets the conversation with the assistant, which also stops earlier questions being sent with the next one. Each conversation has its own.
 
-Either way nothing is sent until you ask, and every answer says what was sent and to which provider. The output of real hosts reaches the provider's servers when context is on, so turn it off before you ask about anything you would not paste into a chat.
+## Context
 
-The assistant only advises. It cannot run anything. Commands it suggests appear as buttons that put the command in the command box, and you press Enter if you want it. Its answers can be wrong, so read a command before you run it. See [what you can type](help:input).
+| Level | What goes with your question |
+| --- | --- |
+| **Chat only** | your earlier `?` questions in this conversation and the assistant's replies, so a follow-up such as `? and in /home` makes sense. No shell commands, no output. |
+| **Chat + shell** | the same, and also the commands you ran in this conversation and what they printed: the last few, newest first, at most about 8 KB. |
 
-If the server has no provider key there is no assistant, and `?` and this button say so. On a demo account the assistant is on, with context, and limited to 50 questions.
+Passwords, keys and tokens are taken out of everything before it leaves, but that only catches the usual shapes. The output of real hosts reaches the provider's servers in **Chat + shell**, so use **Chat only** before you ask about anything you would not paste into a chat. Each answer says what was sent and to which provider. Nothing is sent until you ask.
+
+## Suggested commands
+
+The assistant only advises. A command it suggests appears with three buttons:
+
+- **Copy** copies it.
+- **Paste** puts it in the command box, so you can read and change it and press Enter.
+- **Run** runs it on the host the question was asked about, as if you had typed it. A click asks you to confirm first; **Ctrl+click** (Cmd+click on a Mac) runs it without asking. The command appears in the conversation with a small "from AI" tag.
+
+Read a command before you run it: the assistant can be wrong, and what it read could have been written to mislead it.
+
+If the server has no provider key there is no assistant, and `?` and these buttons say so. On a demo account **Chat + shell** is the default, and the assistant is limited to 50 questions. See [what you can type](help:input).

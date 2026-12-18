@@ -19,7 +19,7 @@ class AiServiceTests {
             public String endpoint() { return "example.test"; }
             public String model() { return "m"; }
             public String complete(List<Message> m) { return "ok"; }
-        }, maxContext, 2000, 50, new RateLimiter(100, Duration.ofHours(1)), 4);
+        }, maxContext, 6, 6144, 2000, 50, new RateLimiter(100, Duration.ofHours(1)), 4);
     }
 
     private static AiService.Turn turn(String cmd, String out) { return new AiService.Turn(cmd, out, 0); }
@@ -78,10 +78,49 @@ class AiServiceTests {
 
     @Test
     void withoutAKeyThereIsNoAssistantAndAskingSaysSo() {
-        AiService off = new AiService(null, null, "", "https://api.deepseek.com", "deepseek-chat", Duration.ofSeconds(5), 0.2, 100, 8192, 2000, 50, 30, 4);
+        AiService off = new AiService(null, null, "", "https://api.deepseek.com", "deepseek-chat", Duration.ofSeconds(5), 0.2, 100, 8192, 6, 6144, 2000, 50, 30, 4);
         assertThat(off.enabled()).isFalse();
         assertThat(off.endpoint()).isNull();
-        assertThatThrownBy(() -> off.ask("someone", true, "h", "why?", List.of()))
+        assertThatThrownBy(() -> off.ask("someone", true, "h", "why?", List.of(), List.of()))
                 .isInstanceOf(AiFailure.class).extracting(e -> ((AiFailure) e).kind).isEqualTo(AiFailure.Kind.NOT_CONFIGURED);
+    }
+
+    private static List<AiService.Exchange> chat(int n) {
+        List<AiService.Exchange> l = new ArrayList<>();
+        for (int i = 1; i <= n; i++) l.add(new AiService.Exchange("question " + i, "answer " + i));
+        return l;
+    }
+
+    @Test
+    void earlierExchangesAreCappedKeepTheNewestAndStayInOrder() {
+        AiService s = service(8192);
+        List<AiService.Exchange> kept = s.earlierExchanges(chat(10));
+        assertThat(kept).hasSize(6);
+        assertThat(kept.get(0).question()).isEqualTo("question 5");
+        assertThat(kept.get(5).question()).isEqualTo("question 10");
+        assertThat(s.earlierExchanges(null)).isEmpty();
+        assertThat(s.earlierExchanges(List.of())).isEmpty();
+    }
+
+    @Test
+    void earlierExchangesAreRedactedCutToSizeAndFitTheByteBudget() {
+        AiService s = service(8192);
+        var secret = new AiService.Exchange("my DB_PASSWORD=hunter2 is wrong", "use the token ghp_" + "a".repeat(36) + " instead");
+        var big = new AiService.Exchange("q", "x".repeat(10_000));
+        List<AiService.Exchange> kept = s.earlierExchanges(List.of(secret, big));
+        assertThat(kept).hasSize(2);
+        assertThat(kept.get(0).question()).doesNotContain("hunter2").contains("[redacted]");
+        assertThat(kept.get(0).answer()).doesNotContain("ghp_");
+        assertThat(kept.get(1).answer().length()).isLessThan(4100);
+        // a budget too small for the newest exchange keeps none of the older ones either: they would no longer follow on
+        List<AiService.Exchange> lots = new ArrayList<>();
+        for (int i = 0; i < 6; i++) lots.add(new AiService.Exchange("q" + i, "y".repeat(3500)));
+        assertThat(s.earlierExchanges(lots).stream().mapToInt(e -> e.question().length() + e.answer().length()).sum()).isLessThanOrEqualTo(6144);
+    }
+
+    @Test
+    void emptyQuestionsOrAnswersAreSkipped() {
+        AiService s = service(8192);
+        assertThat(s.earlierExchanges(List.of(new AiService.Exchange("", "a"), new AiService.Exchange("q", " "), new AiService.Exchange("q", "a")))).hasSize(1);
     }
 }

@@ -81,8 +81,12 @@ class AiApiTests {
         return (MockHttpSession) result.getRequest().getSession();
     }
 
-    private static String body(String question, boolean context, List<Map<String, Object>> history) throws Exception {
-        return JSON.writeValueAsString(Map.of("question", question, "context", context, "host", "web-1", "history", history));
+    private static String body(String question, boolean shell, List<Map<String, Object>> history) throws Exception {
+        return body(question, shell, history, List.of());
+    }
+
+    private static String body(String question, boolean shell, List<Map<String, Object>> history, List<Map<String, String>> chat) throws Exception {
+        return JSON.writeValueAsString(Map.of("question", question, "shell", shell, "host", "web-1", "history", history, "chat", chat));
     }
 
     private static final List<Map<String, Object>> HISTORY = List.of(
@@ -116,7 +120,7 @@ class AiApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dataset.kind").value("document"))
                 .andExpect(jsonPath("$.commands[0]").value("df -h /var"))
-                .andExpect(jsonPath("$.sent.context").value(true)).andExpect(jsonPath("$.sent.commands").value(2))
+                .andExpect(jsonPath("$.sent.shell").value(true)).andExpect(jsonPath("$.sent.commands").value(2)).andExpect(jsonPath("$.sent.exchanges").value(0))
                 .andExpect(jsonPath("$.provider.model").value("deepseek-chat"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(json).doesNotContain("test-key-123");
@@ -131,9 +135,29 @@ class AiApiTests {
     void withoutContextOnlyTheQuestionIsSent() throws Exception {
         MockHttpSession me = signedIn(false);
         mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("what does chmod 755 mean?", false, HISTORY)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.sent.context").value(false)).andExpect(jsonPath("$.sent.commands").value(0));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sent.shell").value(false)).andExpect(jsonPath("$.sent.commands").value(0));
         String sent = provider.seen.get(0).body();
         assertThat(sent).contains("what does chmod 755 mean?").doesNotContain("df -h", "du -sh", "hunter2", "<context host", "web-1");
+    }
+
+    @Test
+    void earlierExchangesGoAsRealTurnsInBothModesAndAreRedactedOnTheWire() throws Exception {
+        MockHttpSession me = signedIn(false);
+        List<Map<String, String>> chat = List.of(
+                Map.of("question", "what is df?", "answer", "df reports free space"),
+                Map.of("question", "my DB_PASSWORD=hunter2 fails", "answer", "check the file"));
+        for (boolean shell : new boolean[] {false, true}) {
+            provider.seen.clear();
+            mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("and /home?", shell, HISTORY, chat)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.sent.exchanges").value(2)).andExpect(jsonPath("$.sent.shell").value(shell));
+            var messages = JSON.readTree(provider.seen.get(0).body()).get("messages");
+            assertThat(messages.size()).isEqualTo(6); // system, two earlier exchanges, the new question
+            assertThat(messages.get(1).get("role").asString()).isEqualTo("user");
+            assertThat(messages.get(2).get("role").asString()).isEqualTo("assistant");
+            assertThat(messages.get(2).get("content").asString()).isEqualTo("df reports free space");
+            assertThat(provider.seen.get(0).body()).doesNotContain("hunter2");
+            assertThat(provider.seen.get(0).body().contains("df -h")).as("shell commands only go in the full mode").isEqualTo(shell);
+        }
     }
 
     @Test
@@ -187,6 +211,6 @@ class AiApiTests {
         mvc.perform(post("/api/ai").session(me).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body("my secret question text", true, HISTORY))).andExpect(status().isOk());
         List<String> rows = jdbc.queryForList("select detail from audit_event where action = 'ai.ask'", String.class);
         assertThat(rows).isNotEmpty();
-        assertThat(String.join("\n", rows)).contains("2 commands").doesNotContain("secret question", "df -h", "hunter2");
+        assertThat(String.join("\n", rows)).contains("shell 2 commands", "chat 0 earlier").doesNotContain("secret question", "df -h", "hunter2");
     }
 }

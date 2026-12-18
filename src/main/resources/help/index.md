@@ -66,6 +66,6 @@ Turn drawing on with [`/visual`](help:visual). Then `df -h`, `free`, `lsblk -J`,
 | [`/history [text]`](help:history) | Search past commands; open one to see its output, or show it again |
 | [`/clear`](help:clear) | Clear the visible conversation (audit history is kept) |
 | [`/keys`](help:keys) | Manage SSH identities and host profiles |
-| [`/ai`](help:ai) | Choose whether ? questions also send your recent commands and output |
+| [`/ai [on\|off\|chat\|shell\|panel]`](help:ai) | Turn the AI assistant on or off, choose whether it sees your shell, show its panel |
 | [`/wrap`](help:wrap) | Toggle line wrapping |
 | [`/timestamps`](help:timestamps) | Toggle timestamps on output |
