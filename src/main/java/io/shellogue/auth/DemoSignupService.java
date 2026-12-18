@@ -168,7 +168,8 @@ public class DemoSignupService {
     public enum State { NEW, RETURNING, EXPIRED, UNKNOWN }
 
     /** {@code email} is where an expired link was sent (so it can be sent again); empty for the other states. */
-    public record Lookup(State state, String email) {
+    public record Lookup(State state, String email, Instant linkEnds) {
+        public Lookup(State state, String email) { this(state, email, null); }
         public boolean valid() { return state == State.NEW || state == State.RETURNING; }
         /** For showing: j***@example.com. */
         public String maskedEmail() { return mask(email); }
@@ -177,18 +178,19 @@ public class DemoSignupService {
     /** Whether the link is good, and for what. Changes nothing. */
     public Lookup lookup(String token) {
         if (token == null || token.isBlank()) return new Lookup(State.UNKNOWN, "");
-        record Row(String email, UUID user, boolean live, boolean invite) { }
-        List<Row> found = jdbc.query("select email, user_id, expires_at > now(), invite from demo_request where token_hash = ?",
-                (rs, i) -> new Row(rs.getString(1), (UUID) rs.getObject(2), rs.getBoolean(3), rs.getBoolean(4)), hash(token));
+        record Row(String email, UUID user, boolean live, boolean invite, Instant ends) { }
+        List<Row> found = jdbc.query("select email, user_id, expires_at > now(), invite, expires_at from demo_request where token_hash = ?",
+                (rs, i) -> new Row(rs.getString(1), (UUID) rs.getObject(2), rs.getBoolean(3), rs.getBoolean(4), rs.getTimestamp(5).toInstant()), hash(token));
         if (found.isEmpty()) return new Lookup(State.UNKNOWN, ""); // never existed, or long since deleted
         Row r = found.get(0);
         if (!r.live()) return new Lookup(State.EXPIRED, r.email());
-        if (r.user() == null) return new Lookup(State.NEW, "");
+        Instant linkEnds = r.invite() ? r.ends() : null; // an emailed link ends with its demo; only an administrator's link has its own end date
+        if (r.user() == null) return new Lookup(State.NEW, "", linkEnds);
         // A link an administrator made counts a demo as running only until it ends, even if it has not been swept away yet.
         boolean running = r.invite() ? liveDemo(r.user()).filter(u -> u.expiresAt() == null || u.expiresAt().isAfter(Instant.now())).isPresent() : liveDemo(r.user()).isPresent();
-        if (running) return new Lookup(State.RETURNING, "");
+        if (running) return new Lookup(State.RETURNING, "", linkEnds);
         // The demo is gone. An emailed link goes with it, but a link an administrator made lasts as long as it was made for: it starts a new demo.
-        return r.invite() ? new Lookup(State.NEW, "") : new Lookup(State.EXPIRED, r.email());
+        return r.invite() ? new Lookup(State.NEW, "", linkEnds) : new Lookup(State.EXPIRED, r.email());
     }
 
     /** Sends another link to the address an expired link went to. Same limits as asking from scratch; nothing is revealed. */

@@ -67,6 +67,7 @@ class DemoSignupController {
         m.addAttribute("returning", l.state() == DemoSignupService.State.RETURNING);
         m.addAttribute("maskedEmail", l.maskedEmail());
         m.addAttribute("hours", signup.accountHours());
+        m.addAttribute("linkEnds", l.linkEnds() == null ? null : java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH).withZone(java.time.ZoneOffset.UTC).format(l.linkEnds()));
     }
 
     /** One press sends a fresh link to the address the expired one went to. The answer is always the same page. */
