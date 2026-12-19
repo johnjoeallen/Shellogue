@@ -1,6 +1,7 @@
 import { h, s, clear } from './dom.js';
 import { formatDuration, formatTime, sanitizeOutput } from './format.js';
 import { visualise, toCsv } from './parse.js';
+import { hopTarget } from './hop.js';
 import { HOSTS, execute, newShell, samplePoints } from './mock.js';
 import { COMMANDS, findCommand, matchCommands } from './commands.js';
 import { mountHelp, openHelp, closeHelp, parseMan, parseInfo, problem } from './help-panel.js';
@@ -1001,6 +1002,29 @@ function refreshBlock(b) {
   el.replaceChildren(blockBody(b));
   if (b.type === 'out' && b.running) scrollToEnd();
 }
+
+// ---------- Ctrl+Up / Ctrl+Down: hop between output panels ----------
+// Ctrl+Up brings the top of the panel above into view (or the top of this one, if it starts above the screen). Ctrl+Down brings the
+// bottom of the panel into view if it runs below the screen, and then the top of the next panel. The same on the Dashboard.
+function hopPanel(direction) {
+  const view = document.getElementById('view');
+  if (!view) return false;
+  const t = hopTarget(direction, view, [...view.querySelectorAll('.card.output')]);
+  if (!t) return false;
+  view.scrollBy({ top: t.by, behavior: 'auto' });
+  const hit = [...mounted, ...pinMounted].find(([, el]) => el.contains(t.el)); // the panel's block, so /pin and the like act on it
+  const b = hit && state.conversations.flatMap((c) => c.blocks).find((x) => x.id === hit[0]);
+  if (b) { state.selected = b; mounted.forEach((el, id) => el.querySelector('.output')?.classList.toggle('selected', id === b.id)); }
+  return true;
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || !e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  const t = e.target;
+  // Not while typing in some other field, a menu or a terminal; the command box is fine (its own Up and Down need no Ctrl).
+  if (t.closest?.('.xterm, select, [contenteditable="true"]') || (t.matches?.('input, textarea') && t.id !== 'input')) return;
+  if (hopPanel(e.key === 'ArrowUp' ? -1 : 1)) e.preventDefault();
+});
 
 function scrollToEnd() {
   const v = document.getElementById('view');

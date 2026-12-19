@@ -10,6 +10,8 @@
 | Esc | command box, help panel | close the command list, or this panel |
 | Ctrl+click (Cmd+click on a Mac) | anywhere in an output panel | fold the panel to its heading, or open it again. Buttons and links still do their own thing. |
 | Ctrl+Shift+click | anywhere in an output panel | the same for every output panel in the chat, set to what this one is going to |
+| Ctrl+Up | anywhere (also in the command box), on the conversation or the Dashboard | go to the top of the output panel above: the top of the panel you are in, if it starts above the screen, and on the next press the one before it. The panel is selected, so [`/pin`](help:pin) and the like act on it. |
+| Ctrl+Down | the same | go to the bottom of the output panel that runs below the screen, and on the next press the top of the one after it |
 | double-click | a tab | rename the chat or terminal |
 
 The arrows at the top of this panel go back and forward through the pages you have read.
