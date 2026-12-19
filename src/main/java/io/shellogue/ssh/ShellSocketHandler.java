@@ -18,8 +18,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The browser's channel to its shells. Messages: attach, run, interrupt (browser to server) and
- * attached, out, end, error (server to browser). Authorisation is checked on every message, not just when
+ * The browser's channel to its shells. Messages: attach, run, interrupt, live-start, live-stop, refresh (browser to server) and
+ * attached, out, end, live-started, refreshed, refresh-skipped, live-ended, error (server to browser). Authorisation is checked on every message, not just when
  * the socket opens.
  */
 @Component
@@ -37,6 +37,31 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     private final io.shellogue.visual.Visualiser visualiser;
     private final TerminalPrograms terminalPrograms;
     private final Transcript transcript;
+
+    /** How often a live panel is refreshed, as far as the page is told; the server holds it to at least {@link #LIVE_MIN_MS}. */
+    static final long LIVE_INTERVAL_MS = 5_000;
+    static final long LIVE_MIN_MS = 2_000;
+    /** A live panel ends by itself after this long, so one left open in a forgotten tab does not run for ever. */
+    static final long LIVE_TTL_MS = 10 * 60_000;
+    private static final int LIVE_MAX_PER_USER = 5;
+
+    /** A command that ran, with where it ran: all a live panel may repeat. Only commands that passed the policy and were audited get here. */
+    private record Ran(String user, String cmd, String cwd) { }
+
+    private static final class Live {
+        final String key, user, conv, id, cmd, cwd, target, ip, socket;
+        final long startedAt = System.currentTimeMillis();
+        volatile long lastAt;
+        volatile int count;
+        Live(String key, String user, String conv, String id, Ran ran, String target, String ip, String socket) {
+            this.key = key; this.user = user; this.conv = conv; this.id = id; this.cmd = ran.cmd(); this.cwd = ran.cwd(); this.target = target; this.ip = ip; this.socket = socket;
+        }
+    }
+
+    private final java.util.Map<String, Ran> ran = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>() {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Ran> e) { return size() > 300; }
+    });
+    private final java.util.Map<String, Live> live = new java.util.concurrent.ConcurrentHashMap<>();
 
     ShellSocketHandler(ShellSessions sessions, CommandPolicy policy, io.shellogue.auth.AuditService audit,
                        io.shellogue.visual.Visualiser visualiser, TerminalPrograms terminalPrograms, Transcript transcript) {
@@ -104,6 +129,7 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         }
                         // Written before the command runs: if the audit log cannot be written, the command does not run.
                         audit.record(user, "command.run", s.account() + "@" + s.host().name(), cmd, ip);
+                        ran.put(user + "|" + conv + "|" + id, new Ran(user, cmd, s.cwd()));
                         // Kept (up to what the page keeps) so a recipe can turn it into a dataset when the command ends.
                         final StringBuilder captured = new StringBuilder();
                         final boolean[] tooLong = { false };
@@ -129,6 +155,23 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         }
                         });
                     }
+                    case "live-start" -> {
+                        Ran r = ran.get(user + "|" + conv + "|" + id);
+                        if (r == null) throw new IllegalArgumentException("That command can no longer be made live. Run it again.");
+                        policy.check(r.cmd());
+                        String key = user + "|" + conv + "|" + id;
+                        if (!live.containsKey(key) && live.values().stream().filter(l -> l.user.equals(user)).count() >= LIVE_MAX_PER_USER) {
+                            throw new IllegalArgumentException("Too many live panels. Stop one first.");
+                        }
+                        String target = s.account() + "@" + s.host().name();
+                        Live l = new Live(key, user, conv, id, r, target, ip, raw.getId());
+                        if (live.putIfAbsent(key, l) == null) {
+                            audit.record(user, "command.live.start", target, r.cmd() + " (every " + LIVE_INTERVAL_MS / 1000 + "s, for up to " + LIVE_TTL_MS / 60_000 + " min)", ip);
+                        }
+                        send(out, java.util.Map.of("t", "live-started", "conv", conv, "id", id, "interval", LIVE_INTERVAL_MS, "ttl", LIVE_TTL_MS));
+                    }
+                    case "live-stop" -> stopLive(user + "|" + conv + "|" + id, "stopped", out);
+                    case "refresh" -> refresh(user, conv, id, s, out);
                     case "interrupt" -> {
                         audit.record(user, "command.interrupt", s.account() + "@" + s.host().name(), "", ip);
                         s.interrupt();
@@ -188,6 +231,49 @@ public class ShellSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    /** Runs a live panel's command again and sends the whole new output. Not audited each time: the start of the live panel was. */
+    private void refresh(String user, String conv, String id, ShellSession s, ConcurrentWebSocketSessionDecorator out) {
+        String key = user + "|" + conv + "|" + id;
+        Live l = live.get(key);
+        if (l == null) { send(out, java.util.Map.of("t", "live-ended", "conv", conv, "id", id, "reason", "not live")); return; }
+        long now = System.currentTimeMillis();
+        if (now - l.startedAt > LIVE_TTL_MS) { stopLive(key, "time limit", out); return; }
+        if (now - l.lastAt < LIVE_MIN_MS) { send(out, java.util.Map.of("t", "refresh-skipped", "conv", conv, "id", id, "reason", "too soon")); return; }
+        policy.check(l.cmd);
+        l.lastAt = now;
+        final StringBuilder captured = new StringBuilder();
+        final boolean[] tooLong = { false };
+        String wrapped = (l.cwd == null || l.cwd.isBlank() ? "" : "cd '" + l.cwd.replace("'", "'\\''") + "' || exit 1\n") + l.cmd;
+        try {
+            s.execute("(\n" + wrapped + "\n)", new ShellSession.Listener() {
+                @Override public void output(String text) {
+                    if (tooLong[0]) return;
+                    if (captured.length() + text.length() > io.shellogue.visual.Visualiser.MAX_OUTPUT) tooLong[0] = true;
+                    else captured.append(text);
+                }
+                @Override public void finished(int exit, String cwd, long millis, String note) {
+                    l.count++;
+                    var end = new java.util.LinkedHashMap<String, Object>();
+                    end.put("t", "refreshed"); end.put("conv", conv); end.put("id", id); end.put("exit", exit); end.put("ms", millis);
+                    end.put("at", System.currentTimeMillis()); end.put("truncated", tooLong[0]);
+                    end.put("data", tooLong[0] ? "" : captured.toString());
+                    var dataset = tooLong[0] ? null : dataset(l.cmd, captured.toString());
+                    if (dataset != null) end.put("dataset", dataset);
+                    send(out, end);
+                }
+            });
+        } catch (IllegalStateException busy) { // the user is running something else just now: skip this round
+            send(out, java.util.Map.of("t", "refresh-skipped", "conv", conv, "id", id, "reason", "busy"));
+        }
+    }
+
+    private void stopLive(String key, String reason, ConcurrentWebSocketSessionDecorator out) {
+        Live l = live.remove(key);
+        if (l == null) return;
+        audit.recordQuietly(l.user, "command.live.stop", l.target, l.cmd + " (" + reason + " after " + l.count + " refreshes)", l.ip);
+        if (out != null) send(out, java.util.Map.of("t", "live-ended", "conv", l.conv, "id", l.id, "reason", reason, "count", l.count));
+    }
+
     private static void close(WebSocketSession s, CloseStatus status) {
         try { s.close(status); } catch (IOException ignored) { }
     }
@@ -195,5 +281,7 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         // Shells stay attached to their conversation so a reload can pick them up; the idle reaper ends them.
+        // A live panel does not outlive the page that asked for it.
+        for (Live l : java.util.List.copyOf(live.values())) if (l.socket.equals(session.getId())) stopLive(l.key, "connection closed", null);
     }
 }

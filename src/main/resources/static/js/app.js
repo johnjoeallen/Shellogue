@@ -621,9 +621,10 @@ function setView(b, view) {
 function renderView(b) {
   if (b.view === 'raw' || !b.dataset) return renderRaw(b.raw);
   const ds = b.dataset;
-  if (b.view === 'table') return renderTable(ds);
+  b.ui ??= {};
+  if (b.view === 'table') return renderTable(ds, b.ui);
   if (b.view === 'chart') return nativeIsChart(ds) ? renderNative(ds) : renderBarChart(ds);
-  return renderNative(ds, imageLoading(b)); // native and tree
+  return renderNative(ds, imageLoading(b), b.ui); // native and tree
 }
 
 // ---------- remote images in documents ----------
@@ -830,6 +831,7 @@ function closeButton(b) {
 
 function closeOutput(b) {
   if (b.running) return;
+  if (b.liveOn || b.livePending) stopLive(b, true);
   const owner = state.conversations.find((c) => c.blocks.includes(b));
   if (!owner) return;
   owner.blocks.splice(owner.blocks.indexOf(b), 1);
@@ -843,9 +845,64 @@ function exportButton(b) {
   return iconButton('Export as CSV', ['M12 4v11', 'M8 11l4 4 4-4', 'M5 20h14'], { className: 'export-btn', onclick: () => exportCsv(b) });
 }
 
-/** Make the panel live (refresh it regularly). Only the button exists so far: it does nothing yet. */
-function liveButton() {
-  return iconButton('Make this panel live: re-run the command and redraw it on a timer (coming soon). Any panel can already be pinned to the dashboard.', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], { className: 'live-btn' });
+/**
+ * Make a panel live: the server runs the same command again every few seconds, in the folder it first ran in, and the panel
+ * is redrawn in place with the new output. Only commands that ran on a real shell can be (the server repeats what it
+ * recorded, never text from the page). It stops by itself when the panel is closed, after ten minutes, or when the page goes.
+ */
+function liveButton(b) {
+  return iconButton(b.liveOn ? 'Stop live updates' : 'Make this panel live: run the command again every 5 seconds', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], {
+    className: 'live-btn' + (b.liveOn ? ' running' : ''), on: !!b.liveOn, pressed: !!b.liveOn, onclick: () => (b.liveOn || b.livePending ? stopLive(b) : startLive(b)),
+  });
+}
+
+const canGoLive = (b) => b.live && !b.running && !b.replay && b.exit !== null && b.exit !== undefined;
+const ownerOf = (b) => state.conversations.find((c) => c.blocks.includes(b));
+
+function startLive(b) {
+  const conv = ownerOf(b);
+  if (!conv || b.liveOn || b.livePending) return;
+  b.livePending = true;
+  sendMessage({ t: 'live-start', conv: conv.serverId, id: String(b.id) }).catch(() => { b.livePending = false; note(conv, 'Not connected', 'Could not reach the Shellogue server.', 'error'); });
+}
+
+/** Stop a panel's live updates (the panel is closed, or the button was pressed). The server is told; it does not matter if it cannot be. */
+function stopLive(b, quiet = false) {
+  clearTimeout(b.liveTimer);
+  clearTimeout(b.liveWait);
+  const conv = ownerOf(b);
+  const was = b.liveOn || b.livePending;
+  b.liveOn = false; b.livePending = false;
+  if (conv && was) sendMessage({ t: 'live-stop', conv: conv.serverId, id: String(b.id) }).catch(() => {});
+  if (!quiet) refreshBlock(b);
+}
+
+function scheduleLive(b) {
+  clearTimeout(b.liveTimer);
+  if (b.liveOn) b.liveTimer = setTimeout(() => tickLive(b), b.liveMs || 5000);
+}
+
+/** A round of a live panel: ask for a refresh, unless nobody is looking at it or the shell is busy; then try again later. */
+function tickLive(b) {
+  const conv = ownerOf(b);
+  if (!b.liveOn || !conv) return;
+  const visible = state.view === 'conversation' && state.activeId === conv.id && !document.hidden && !b.collapsed;
+  if (!visible || conv.blocks.some((x) => x.type === 'out' && x.running)) return scheduleLive(b);
+  clearTimeout(b.liveWait);
+  b.liveWait = setTimeout(() => scheduleLive(b), 30000); // no answer: the next round is still tried
+  sendMessage({ t: 'refresh', conv: conv.serverId, id: String(b.id) }).catch(() => scheduleLive(b));
+}
+
+/** New output for a live panel: replace what it shows, keep how it is shown (view, sort order, open branches). */
+function applyRefresh(b, m) {
+  clearTimeout(b.liveWait);
+  b.raw = sanitizeOutput(m.data || '').slice(0, MAX_DISPLAY);
+  b.truncated = !!m.truncated;
+  b.exit = m.exit;
+  b.durationMs = m.ms;
+  b.dataset = m.dataset || null;
+  b.refreshedAt = new Date(m.at || Date.now());
+  refreshBlock(b);
 }
 
 function outputCard(b) {
@@ -868,9 +925,9 @@ function outputCard(b) {
     },
   },
   h('div', { class: 'panel-actions' },
-    ...(!b.running && !folded ? [b.dataset ? visualToggle(b) : null, offerVisual ? liveButton() : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
+    ...(!b.running && !folded ? [b.dataset ? visualToggle(b) : null, canGoLive(b) ? liveButton(b) : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
     collapseButton(b), b.running ? null : closeButton(b)),
-  h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur, folded ? ` · ${lineCount(b)}` : ''),
+  h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur, b.liveOn ? [' · ', h('span', { class: 'live-note', text: `live, updated ${formatTime(b.refreshedAt || b.started)}` })] : [], folded ? ` · ${lineCount(b)}` : ''),
   showTitle && !folded ? h('h3', { text: b.dataset.title }) : null,
   folded ? null : h('div', { class: 'out-body' }, !b.running && !b.raw ? h('div', { class: 'muted', text: '(no output)' }) : renderView(b)),
   b.running ? (b.live ? h('div', { class: 'toolbar' }, h('button', { class: 'chip danger', text: 'Stop', title: 'Interrupt: the shell is restarted and its state is reset', onclick: (e) => { e.stopPropagation(); interrupt(state.conversations.find((c) => c.blocks.includes(b))); } })) : null) : !offerVisual ? null : h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Output actions' },
@@ -1592,6 +1649,36 @@ function onServerMessage(m) {
       armQuiet(conv, block);
       break;
     }
+    case 'live-started': {
+      const b = conv?.blocks.find((x) => String(x.id) === m.id);
+      if (!b) return;
+      b.livePending = false; b.liveOn = true; b.liveMs = m.interval || 5000;
+      refreshBlock(b);
+      scheduleLive(b);
+      break;
+    }
+    case 'refreshed': {
+      const b = conv?.blocks.find((x) => String(x.id) === m.id);
+      if (!b || !b.liveOn) return;
+      applyRefresh(b, m);
+      scheduleLive(b);
+      break;
+    }
+    case 'refresh-skipped': {
+      const b = conv?.blocks.find((x) => String(x.id) === m.id);
+      if (b && b.liveOn) { clearTimeout(b.liveWait); scheduleLive(b); }
+      break;
+    }
+    case 'live-ended': {
+      const b = conv?.blocks.find((x) => String(x.id) === m.id);
+      if (!b) return;
+      const wasOn = b.liveOn;
+      clearTimeout(b.liveTimer); clearTimeout(b.liveWait);
+      b.liveOn = false; b.livePending = false;
+      refreshBlock(b);
+      if (wasOn && m.reason === 'time limit') note(conv, 'Live updates stopped', 'A live panel stops by itself after ten minutes. Press the live button on it to start it again.');
+      break;
+    }
     case 'needs-terminal': {
       const block = conv?.blocks.find((b) => String(b.id) === m.id);
       if (!block) return;
@@ -1622,6 +1709,8 @@ function onServerMessage(m) {
     }
     case 'error': {
       if (conv) {
+        const pending = conv.blocks.find((b) => String(b.id) === m.id && b.livePending);
+        if (pending) { pending.livePending = false; refreshBlock(pending); }
         const running = conv.blocks.find((b) => String(b.id) === m.id && b.running);
         if (running) { running.running = false; running.exit = -1; refreshBlock(running); }
         if (['AUTH_FAILED', 'HOST_KEY_CHANGED', 'UNREACHABLE', 'REFUSED', 'NO_ACCESS'].includes(m.kind)) conv.status = 'disconnected';
