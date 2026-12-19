@@ -2,6 +2,7 @@ package io.shellogue.visual;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,14 +130,22 @@ final class Steps {
      * as {@code free}, whose rows start with a label the header lacks); {@code ragged} lets rows have fewer fields.
      * Extra fields join the last column, so a mount point with a space in it stays whole.
      */
-    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs, boolean aligned, int maxRows, int skip) implements Step {
+    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs, boolean aligned, int maxRows, int skip, boolean findHeader) implements Step {
         static TableStep parse(JsonNode b) {
-            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter", "maxRows", "skip");
+            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter", "maxRows", "skip", "findHeader");
             boolean header = !b.has("header") || b.get("header").asBoolean(true);
             List<String> columns = b.has("columns") ? strings(b.get("columns"), "columns") : null;
             if (!header && columns == null) throw new IllegalArgumentException("table: without a header line, \"columns\" must name the columns");
             return new TableStep(b.has("expectHeader") ? pattern(b.get("expectHeader").asString()) : null, columns, header,
-                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), "\t".equals(delimiter(b)), "columns".equals(delimiter(b)), maxRows(b), skip(b));
+                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), "\t".equals(delimiter(b)), "columns".equals(delimiter(b)), maxRows(b), skip(b), findHeader(b));
+        }
+
+        /** The header is the first of the opening lines that matches {@code expectHeader}, wherever it is: for output with a varying preamble. */
+        private static boolean findHeader(JsonNode b) {
+            boolean f = b.has("findHeader") && b.get("findHeader").asBoolean();
+            if (f && !b.has("expectHeader")) throw new IllegalArgumentException("table: \"findHeader\" needs \"expectHeader\", which says what the header looks like");
+            if (f && b.has("skip")) throw new IllegalArgumentException("table: use \"skip\" or \"findHeader\", not both");
+            return f;
         }
 
         private static int skip(JsonNode b) {
@@ -158,14 +167,22 @@ final class Steps {
             return d;
         }
 
+        private static final int FIND_HEADER_WITHIN = 15;
+
         @Override public Data apply(Data in, Run run) {
             String text = need(in, Data.Text.class, "table").value();
             List<String> lines = new ArrayList<>();
             for (String l : text.split("\n")) if (!l.isBlank()) lines.add(l);
             if (lines.isEmpty()) throw new RecipeFailure("no output");
             List<String> names = columns;
-            if (skip >= lines.size()) throw new RecipeFailure("fewer lines than the table skips");
+            if (!findHeader && this.skip >= lines.size()) throw new RecipeFailure("fewer lines than the table skips");
             List<Integer> starts = null;
+            int skip = this.skip;
+            if (findHeader) {
+                skip = -1;
+                for (int i = 0; i < Math.min(lines.size(), FIND_HEADER_WITHIN) && skip < 0; i++) if (run.guard().find(expectHeader, lines.get(i))) skip = i;
+                if (skip < 0) throw new RecipeFailure("no header line in the first " + FIND_HEADER_WITHIN + " lines");
+            }
             int first = skip; // lines before the header (vmstat's grouping line) are not part of the table
             if (header) {
                 String head = lines.get(skip);
@@ -310,14 +327,17 @@ final class Steps {
      * (45% to 45), {@code int} or {@code number}, or an object {@code {"as": ..., "times": n or "$variable", "unit": ...}}.
      * A value that does not read as that type fails the recipe: nothing is guessed.
      */
-    private record ConvertStep(Map<String, Spec> columns) implements Step {
+    private record ConvertStep(Map<String, Spec> columns, Set<String> optional) implements Step {
         record Spec(String as, Object times, String unit, List<String> except) { }
 
         static ConvertStep parse(JsonNode b, Set<String> vars) {
             if (!b.isObject() || b.size() == 0) throw new IllegalArgumentException("convert: map column names to a type");
             Map<String, Spec> m = new LinkedHashMap<>();
+            Set<String> optional = new HashSet<>();
             for (var e : b.properties()) {
                 JsonNode v = e.getValue();
+                String key = e.getKey().endsWith("?") && e.getKey().length() > 1 ? e.getKey().substring(0, e.getKey().length() - 1) : e.getKey();
+                if (!key.equals(e.getKey())) optional.add(key);
                 String as = v.isObject() ? text(v, "as", null, true) : v.asString();
                 if (v.isObject()) known(v, "as", "times", "unit", "except");
                 if (!Set.of("size", "percent", "int", "number", "microseconds", "kibibytes").contains(as)) throw new IllegalArgumentException("convert: unknown type \"" + as + "\" for " + e.getKey());
@@ -333,10 +353,10 @@ final class Steps {
                 String unit = v.isObject() ? text(v, "unit", null, false) : switch (as) { case "size", "kibibytes" -> "bytes"; case "percent" -> "percent"; default -> null; };
                 if (v.isObject() && unit == null) unit = switch (as) { case "size", "kibibytes" -> "bytes"; case "percent" -> "percent"; default -> null; };
                 List<String> except = v.isObject() && v.has("except") ? strings(v.get("except"), "except") : List.of();
-                if (!except.isEmpty() && !e.getKey().equals("*")) throw new IllegalArgumentException("convert: \"except\" only goes with \"*\"");
-                m.put(e.getKey(), new Spec(as, times, unit, except));
+                if (!except.isEmpty() && !key.equals("*")) throw new IllegalArgumentException("convert: \"except\" only goes with \"*\"");
+                m.put(key, new Spec(as, times, unit, except));
             }
-            return new ConvertStep(m);
+            return new ConvertStep(m, optional);
         }
 
         private static final Pattern SIZE = Pattern.compile("^(\\d+(?:\\.\\d+)?)([KMGTP])?i?B?$", Pattern.CASE_INSENSITIVE);
@@ -350,6 +370,7 @@ final class Steps {
             Map<String, Spec> columns = new LinkedHashMap<>(this.columns); // "*" stands for every column not named
             Spec rest = columns.remove("*");
             if (rest != null) for (Data.Col c : t.columns()) if (!rest.except().contains(c.name())) columns.putIfAbsent(c.name(), rest);
+            columns.keySet().removeIf((name) -> optional.contains(name) && t.column(name) == null); // a column "NAME?" that is not there is skipped
             for (String name : columns.keySet()) if (t.column(name) == null) throw new RecipeFailure("no column \"" + name + "\"");
             List<Map<String, Object>> rows = new ArrayList<>();
             for (Map<String, Object> r : t.rows()) {

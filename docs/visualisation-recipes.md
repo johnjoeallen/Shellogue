@@ -62,7 +62,7 @@ quietly do nothing.
 | --- | --- | --- | --- |
 | `json` | text | JSON | none (`true`) |
 | `path` | JSON | JSON | the dotted path as text: `"blockdevices"`, `"a.b"`. Fails if it is not there. |
-| `table` | text | table | `columns` (names; otherwise the header line's own words), `expectHeader` (regex the header must match), `header` (false if there is no header line, then `columns` is required), `leadingLabel` (put each row's first field in a column of this name), `ragged` (rows may have fewer fields; the rest are empty), `delimiter` (`"\t"` splits on tabs, so the last column keeps its spaces exactly; `"columns"` reads fixed-width output such as `docker ps`, cutting each row where the header's names start, with names of more than one word, and an empty cell is empty; default is whitespace), `maxRows` (default 5000, at most 100000), `skip` (lines to ignore before the header, 0 to 10: vmstat's first line only groups the columns) |
+| `table` | text | table | `columns` (names; otherwise the header line's own words), `expectHeader` (regex the header must match), `header` (false if there is no header line, then `columns` is required), `leadingLabel` (put each row's first field in a column of this name), `ragged` (rows may have fewer fields; the rest are empty), `delimiter` (`"\t"` splits on tabs, so the last column keeps its spaces exactly; `"columns"` reads fixed-width output such as `docker ps`, cutting each row where the header's names start, with names of more than one word, and an empty cell is empty; default is whitespace), `maxRows` (default 5000, at most 100000), `skip` (lines to ignore before the header, 0 to 10: vmstat's first line only groups the columns), `findHeader` (true: the header is the first of the opening 15 lines that matches `expectHeader`, which is then required; for output with a preamble of varying length, such as `top` with some of its summary lines switched off; not with `skip`) |
 | `rows` | JSON list of objects | table | `columns`: a map of column name to dotted path inside each element. A number picks from a list: `"addr_info.0.local"`. A missing value is left empty; an entry with none of the columns fails. |
 | `filter` | table | table | `column`, `matches` (regex). Keeps matching rows; fails if none match. |
 | `unpivot` | table | table | `nameColumn`, `valueColumn`, `drop`: turns each remaining column of each row into a (name, value) row. A missing value fails. |
@@ -79,6 +79,8 @@ quietly do nothing.
 
 A `table` step puts every field after the last named column into the last column, so a mount point with a space in it
 stays whole. Any step can carry `"when": {"var": "human", "is": true}` to run only when a declared variable has that value.
+
+**Optional columns:** end a column's name with `?` in `convert` (`"PPID?": "int"`) and it is converted if the table has it and skipped if not. Without the `?`, a missing column fails the recipe, which is what you want when the recipe depends on it. `top` uses this because its columns can be chosen.
 
 **`convert` types:** `kibibytes` (top's memory columns: a bare number is KiB and a letter `k`, `m`, `g`, `t` or `p` says the unit; the result is bytes), `microseconds` (microseconds since 1970, as `journalctl` gives them, to text such as `2024-12-18 10:19:05` in UTC), `size` (`64G`, `1.5Gi`, `512`, `0B` to bytes), `percent` (`45%` or `0.07%` to a number), `int`, `number`. Use the
 object form to scale or label: `{"as": "int", "times": 1024, "unit": "bytes"}`. `times` is a number or a declared
