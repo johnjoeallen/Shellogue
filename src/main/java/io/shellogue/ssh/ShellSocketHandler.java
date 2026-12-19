@@ -128,12 +128,14 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                             }
                         }
                         // Written before the command runs: if the audit log cannot be written, the command does not run.
-                        audit.record(user, "command.run", s.account() + "@" + s.host().name(), cmd, ip);
+                        // A recipe may need the command run a little differently (top's width); the log says exactly what ran.
+                        var env = visualiser.environmentFor(cmd);
+                        audit.record(user, "command.run", s.account() + "@" + s.host().name(), cmd + (env.isEmpty() ? "" : " (run with " + env.toString().replaceAll("[{}]", "").replace(", ", " ") + ")"), ip);
                         ran.put(user + "|" + conv + "|" + id, new Ran(user, cmd, s.cwd()));
                         // Kept (up to what the page keeps) so a recipe can turn it into a dataset when the command ends.
                         final StringBuilder captured = new StringBuilder();
                         final boolean[] tooLong = { false };
-                        s.execute(cmd, new ShellSession.Listener() {
+                        s.execute(io.shellogue.visual.Visualiser.withEnvironment(cmd, env), new ShellSession.Listener() {
                         @Override public void output(String text) {
                             if (!tooLong[0]) {
                                 if (captured.length() + text.length() > io.shellogue.visual.Visualiser.MAX_OUTPUT) tooLong[0] = true;
@@ -243,7 +245,7 @@ public class ShellSocketHandler extends TextWebSocketHandler {
         l.lastAt = now;
         final StringBuilder captured = new StringBuilder();
         final boolean[] tooLong = { false };
-        String wrapped = (l.cwd == null || l.cwd.isBlank() ? "" : "cd '" + l.cwd.replace("'", "'\\''") + "' || exit 1\n") + l.cmd;
+        String wrapped = (l.cwd == null || l.cwd.isBlank() ? "" : "cd '" + l.cwd.replace("'", "'\\''") + "' || exit 1\n") + io.shellogue.visual.Visualiser.withEnvironment(l.cmd, visualiser.environmentFor(l.cmd));
         try {
             s.execute("(\n" + wrapped + "\n)", new ShellSession.Listener() {
                 @Override public void output(String text) {

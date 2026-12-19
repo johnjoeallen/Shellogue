@@ -31,6 +31,25 @@ public class Visualiser {
         return r == null ? null : r.run(command, output);
     }
 
+    /**
+     * What a command should be run with so that a recipe can read its output: the first recipe that is for this command and
+     * names an environment gives it. Empty for most commands. Does not depend on whether visualisation is switched on, because
+     * the panel's visual and raw buttons only change how one captured output is shown, so it has to be captured the same way.
+     */
+    public java.util.Map<String, String> environmentFor(String command) {
+        if (command == null) return java.util.Map.of();
+        for (Recipe r : registry.all()) if (!r.env().isEmpty() && r.appliesToCommand(command)) return r.env();
+        return java.util.Map.of();
+    }
+
+    /** The command with that environment in front of it, as the shell will run it: {@code COLUMNS=512 top -b -n 1}. */
+    public static String withEnvironment(String command, java.util.Map<String, String> env) {
+        if (env.isEmpty()) return command;
+        StringBuilder b = new StringBuilder();
+        new java.util.TreeMap<>(env).forEach((k, v) -> b.append(k).append('=').append(v).append(' '));
+        return b + command.stripLeading();
+    }
+
     /** {@code output} must already be sanitised (see {@link OutputSanitizer}). Returns null when no recipe fits. */
     public ObjectNode visualise(String command, String output) {
         if (command == null || output == null || output.isBlank() || output.length() > MAX_OUTPUT) return null;

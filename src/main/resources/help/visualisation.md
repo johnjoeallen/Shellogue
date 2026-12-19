@@ -13,7 +13,7 @@
 | `ss` | a sortable table of sockets |
 | `pstree` | the process tree, which you can fold |
 | `vmstat` | CPU time over the samples as lines, with the full table under Table |
-| `top -b -n 1` | a sortable table of every process, from one snapshot (also with your own choice of columns) |
+| `top -b -n 1` | a sortable table of every process, from one snapshot (also with your own choice of columns). It is run with `COLUMNS=512` in front so the lines are not cut at 80 columns; start the command with `COLUMNS=80` to keep it plain |
 | `df -i` | a bar for each filesystem's inode use |
 | `uptime` | the load average as three bars |
 | `swapon --show` | a sortable table of swap areas |

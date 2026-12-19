@@ -5,6 +5,7 @@
     "command": "^top(?=.*\\s-[a-zA-Z]*b)(?=.*\\s-[a-zA-Z]*n\\s*1(?:\\s|$))(?!.*\\s-1(?:\\s|$)|.*\\s-[a-zA-Z]*[OEe])(\\s|$)",
     "firstLine": "^top - "
   },
+  "env": { "COLUMNS": "512" },
   "steps": [
     { "table": { "findHeader": true, "expectHeader": "^\\s*PID\\s" } },
     { "convert": { "PID": "int", "PPID?": "int", "UID?": "int", "VIRT?": "kibibytes", "RES?": "kibibytes", "SHR?": "kibibytes", "SWAP?": "kibibytes", "CODE?": "kibibytes", "DATA?": "kibibytes", "%CPU?": "number", "%MEM?": "number" } }

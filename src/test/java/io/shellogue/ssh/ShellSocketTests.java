@@ -195,6 +195,11 @@ class ShellSocketTests {
         assertThat(events).anyMatch(e -> e.actor().equals("carol") && e.action().equals("shell.open") && e.target().equals("tester@harness"));
         assertThat(events).anyMatch(e -> e.actor().equals("carol") && e.action().equals("command.run") && e.detail().equals("cd /tmp && echo hi") && e.target().equals("tester@harness"));
 
+        // A command a recipe wants wider is run with that width, and the log says so, with the command as it was typed.
+        ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", conv.id().toString(), "id", "8", "cmd", "top -b -n 1 | head -n 3")), true);
+        assertThat(next(in, "end").path("exit").asInt()).isZero();
+        assertThat(audit.recent(50, null)).anyMatch(e -> e.actor().equals("carol") && e.action().equals("command.run") && e.detail().equals("top -b -n 1 | head -n 3 (run with COLUMNS=512)"));
+
         // Someone else's conversation id is refused on every message, not just at connect time.
         ws.sendText(json.writeValueAsString(java.util.Map.of("t", "run", "conv", UUID.randomUUID().toString(), "id", "2", "cmd", "echo no")), true);
         assertThat(next(in, "error").path("kind").asString()).isEqualTo("NO_ACCESS");
