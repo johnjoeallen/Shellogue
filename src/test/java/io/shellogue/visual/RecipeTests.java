@@ -532,6 +532,43 @@ class RecipeTests {
         assertThat(run("top -b -n 1 -e m", out)).as("another memory unit").isNull();
     }
 
+    @Test
+    void topWithItsOwnColumnsAndAHiddenSummaryStillDraws() {
+        // Output from a top whose columns were chosen with its own configuration: no USER and no COMMAND.
+        String out = "top - 09:52:30 up 8 days, 14:31,  2 users,  load average: 0.06, 0.17, 0.24\nTasks: 565 total,   1 running, 564 sleeping,   0 stopped,   0 zombie\n"
+                + "%Cpu(s):  0.0 us,  0.3 sy,  0.0 ni, 99.7 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st \nKiB Mem : 13177872+total, 96310792 free,  3998244 used, 32767740 buff/cache     \n"
+                + "KiB Swap: 31250428 total, 31215660 free,    34768 used. 12778048+avail Mem \n\n"
+                + "    PID    PPID     TIME+  %CPU  %MEM  PR  NI S    VIRT   SWAP    RES   UID\n"
+                + "2725093 2721178   0:00.02   9.1   0.0  20   0 R   10396      0   5236  1002\n"
+                + "      1       0   0:46.02   0.0   0.1  20   0 S   25400      0  16748     0\n";
+        JsonNode ds = run("top -b -n 1", out);
+        assertThat(ds.get("adapter").asString()).isEqualTo("top-columns");
+        assertThat(ds.get("rows")).hasSize(2);
+        assertThat(ds.get("rows").get(0).get("PID").asLong()).isEqualTo(2725093L);
+        assertThat(ds.get("rows").get(0).get("RES").asLong()).isEqualTo(5236L * 1024);
+        assertThat(ds.get("rows").get(0).get("%CPU").asDouble()).isEqualTo(9.1);
+        assertThat(ds.get("rows").get(0).get("TIME+").asString()).isEqualTo("0:00.02");
+        assertThat(ds.get("labelColumn").asString()).isEqualTo("PID");
+
+        // With the summary lines switched off, the header is the first line after the title, and is still found.
+        String bare = "top - 09:52:30 up 8 days, 14:31,  2 users,  load average: 0.06, 0.17, 0.24\n\n"
+                + "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND\n"
+                + "      1 root      20   0   25400  16748  10864 S   0.0   0.0   0:46.02 systemd\n";
+        assertThat(run("top -b -n 1", bare).get("adapter").asString()).isEqualTo("top");
+
+        // Output that has no header in its opening lines is still left as text.
+        assertThat(run("top -b -n 1", "top - 09:52:30 up 1 day\nTasks: 1 total\nnothing else\n")).isNull();
+    }
+
+    @Test
+    void anOptionalConvertColumnIsSkippedWhenAbsentButARequiredOneStillFails(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var recipe = "{\"id\":\"t\",\"match\":{\"command\":\"^t$\"},\"steps\":[{\"table\":{}},{\"convert\":{\"A\":\"int\",\"B?\":\"int\"}}],\"view\":{\"type\":\"table\"}}";
+        java.nio.file.Files.writeString(dir.resolve("zz-t.json"), recipe);
+        var v = new Visualiser(new RecipeRegistry(dir.toString()));
+        assertThat(v.visualise("t", "A\n1\n")).as("B is optional").isNotNull();
+        assertThat(v.visualise("t", "B\n1\n")).as("A is required").isNull();
+    }
+
     // ---------------------------------------------------------------- ls, ss, pstree, vmstat
 
     @Test
@@ -768,7 +805,7 @@ class RecipeTests {
     }
 
     /** The built-in recipes in the order they are tried (by file name): the one list to change when a recipe is added. */
-    private static final String[] SHIPPED = { "df", "df-inodes", "free", "load", "swapon", "du", "lsblk", "findmnt", "ps", "top", "ss", "ss-netid", "pstree", "ls", "ip", "vmstat", "lsof", "who", "w", "crontab", "git-log", "iostat", "iostat-devices", "git-diff-stat", "markdown", "systemctl", "journalctl", "docker-ps", "docker-stats", "docker-images", "git-diff", "ping", "json-file", "csv-file", "tsv-file" };
+    private static final String[] SHIPPED = { "df", "df-inodes", "free", "load", "swapon", "du", "lsblk", "findmnt", "ps", "top", "top-columns", "ss", "ss-netid", "pstree", "ls", "ip", "vmstat", "lsof", "who", "w", "crontab", "git-log", "iostat", "iostat-devices", "git-diff-stat", "markdown", "systemctl", "journalctl", "docker-ps", "docker-stats", "docker-images", "git-diff", "ping", "json-file", "csv-file", "tsv-file" };
 
     private static String[] withUptimeFirst(String[] ids) {
         String[] out = new String[ids.length + 1];

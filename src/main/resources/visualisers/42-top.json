@@ -6,8 +6,8 @@
     "firstLine": "^top - "
   },
   "steps": [
-    { "table": { "skip": 5, "expectHeader": "^\\s*PID\\s+USER\\s" } },
-    { "convert": { "PID": "int", "VIRT": "kibibytes", "RES": "kibibytes", "SHR": "kibibytes", "%CPU": "number", "%MEM": "number" } }
+    { "table": { "findHeader": true, "expectHeader": "^\\s*PID\\s.*\\sCOMMAND\\s*$" } },
+    { "convert": { "PID": "int", "PPID?": "int", "UID?": "int", "VIRT?": "kibibytes", "RES?": "kibibytes", "SHR?": "kibibytes", "SWAP?": "kibibytes", "CODE?": "kibibytes", "DATA?": "kibibytes", "%CPU?": "number", "%MEM?": "number" } }
   ],
   "view": { "type": "table", "label": "COMMAND", "value": "RES", "sortable": true }
 }
