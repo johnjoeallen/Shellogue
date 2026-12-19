@@ -43,6 +43,10 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     static final long LIVE_MIN_MS = 2_000;
     /** A live panel ends by itself after this long, so one left open in a forgotten tab does not run for ever. */
     static final long LIVE_TTL_MS = 10 * 60_000;
+    private volatile long liveTtlMs = LIVE_TTL_MS;
+
+    /** For tests: how long an unpinned live panel runs. */
+    void liveTtl(long ms) { liveTtlMs = ms; }
     private static final int LIVE_MAX_PER_USER = 5;
 
     /** A command that ran, with where it ran: all a live panel may repeat. Only commands that passed the policy and were audited get here. */
@@ -53,6 +57,7 @@ public class ShellSocketHandler extends TextWebSocketHandler {
         final long startedAt = System.currentTimeMillis();
         volatile long lastAt;
         volatile int count;
+        volatile boolean pinned; // a pinned panel is on a dashboard someone is looking at: the time limit does not apply
         Live(String key, String user, String conv, String id, Ran ran, String target, String ip, String socket) {
             this.key = key; this.user = user; this.conv = conv; this.id = id; this.cmd = ran.cmd(); this.cwd = ran.cwd(); this.target = target; this.ip = ip; this.socket = socket;
         }
@@ -168,12 +173,12 @@ public class ShellSocketHandler extends TextWebSocketHandler {
                         String target = s.account() + "@" + s.host().name();
                         Live l = new Live(key, user, conv, id, r, target, ip, raw.getId());
                         if (live.putIfAbsent(key, l) == null) {
-                            audit.record(user, "command.live.start", target, r.cmd() + " (every " + LIVE_INTERVAL_MS / 1000 + "s, for up to " + LIVE_TTL_MS / 60_000 + " min)", ip);
+                            audit.record(user, "command.live.start", target, r.cmd() + " (every " + LIVE_INTERVAL_MS / 1000 + "s, for up to " + LIVE_TTL_MS / 60_000 + " min unless pinned)", ip);
                         }
                         send(out, java.util.Map.of("t", "live-started", "conv", conv, "id", id, "interval", LIVE_INTERVAL_MS, "ttl", LIVE_TTL_MS));
                     }
                     case "live-stop" -> stopLive(user + "|" + conv + "|" + id, "stopped", out);
-                    case "refresh" -> refresh(user, conv, id, s, out);
+                    case "refresh" -> refresh(user, conv, id, s, out, m.path("pinned").asBoolean(false), ip);
                     case "interrupt" -> {
                         audit.record(user, "command.interrupt", s.account() + "@" + s.host().name(), "", ip);
                         s.interrupt();
@@ -234,12 +239,14 @@ public class ShellSocketHandler extends TextWebSocketHandler {
     }
 
     /** Runs a live panel's command again and sends the whole new output. Not audited each time: the start of the live panel was. */
-    private void refresh(String user, String conv, String id, ShellSession s, ConcurrentWebSocketSessionDecorator out) {
+    private void refresh(String user, String conv, String id, ShellSession s, ConcurrentWebSocketSessionDecorator out, boolean pinned, String ip) {
         String key = user + "|" + conv + "|" + id;
         Live l = live.get(key);
         if (l == null) { send(out, java.util.Map.of("t", "live-ended", "conv", conv, "id", id, "reason", "not live")); return; }
         long now = System.currentTimeMillis();
-        if (now - l.startedAt > LIVE_TTL_MS) { stopLive(key, "time limit", out); return; }
+        if (pinned && !l.pinned) audit.record(user, "command.live.pin", l.target, l.cmd + " (pinned: no time limit while the dashboard is open)", ip);
+        l.pinned = pinned;
+        if (!l.pinned && now - l.startedAt > liveTtlMs) { stopLive(key, "time limit", out); return; }
         if (now - l.lastAt < LIVE_MIN_MS) { send(out, java.util.Map.of("t", "refresh-skipped", "conv", conv, "id", id, "reason", "too soon")); return; }
         policy.check(l.cmd);
         l.lastAt = now;
