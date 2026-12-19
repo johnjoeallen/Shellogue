@@ -49,6 +49,7 @@ missing field) makes the recipe produce nothing, so you see the real output inst
 | `steps` | The pipeline, below. |
 | `view` | How to draw the result, below. |
 | `default` | Optional: `"table"` or `"chart"`, the button the result opens with. Without it, a result opens as its `view` is drawn (bars and rings are the chart, a table is the table). Only for tables and charts: a tree or a document has one view, so `default` is refused there, and `"chart"` needs the view to name a `label` and a `value`. A user's own choice (below) wins over it. |
+| `env` | Optional: `{ "COLUMNS": "512" }`. When the command matches this recipe's `match.command`, the server runs it with `COLUMNS` set in front, as `COLUMNS=512 top -b -n 1`. For a program that lays its lines out to the width of a terminal and has none here (`top` stops at 80 columns and loses the right-hand columns). Only `COLUMNS` is accepted, as a width from 40 to 1000: a recipe can change how wide a command prints, not what it does. It applies whatever the `/visual` setting is, because the panel's visual and raw buttons only change how one captured output is shown. A command that starts with its own `COLUMNS=` is not matched, so a user's choice stands. The audit log records the command as typed with `(run with COLUMNS=512)` after it. |
 
 Regular expressions are Java regular expressions, written in JSON, so a backslash is doubled: `\\s` for `\s`.
 

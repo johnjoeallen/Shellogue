@@ -37,8 +37,10 @@ final class Recipe {
     private final List<Steps.Step> steps;
     private final JsonNode view;
     private final String defaultView; // "table" or "chart" when the recipe says which to open with, else null
+    private final Map<String, String> env; // what the command is run with when this recipe matches it (COLUMNS only), else empty
 
-    private Recipe(String id, String title, Pattern command, Pattern firstLine, Set<String> names, Map<String, Var> vars, List<Steps.Step> steps, JsonNode view, String defaultView) {
+    private Recipe(String id, String title, Pattern command, Pattern firstLine, Set<String> names, Map<String, Var> vars, List<Steps.Step> steps, JsonNode view, String defaultView, Map<String, String> env) {
+        this.env = env;
         this.id = id;
         this.title = title;
         this.command = command;
@@ -60,7 +62,7 @@ final class Recipe {
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("not valid JSON: " + e.getMessage());
         }
-        Steps.known(r, "id", "title", "match", "vars", "steps", "view", "default");
+        Steps.known(r, "id", "title", "match", "vars", "steps", "view", "default", "env");
         String id = Steps.text(r, "id", null, true);
         if (!id.matches("[a-z][a-z0-9-]{0,40}")) throw new IllegalArgumentException("\"id\" must be lower case letters, digits and dashes");
         try {
@@ -132,11 +134,34 @@ final class Recipe {
                 boolean canChart = type.equals("bars") || type.equals("donut") || type.equals("lines") || (view.has("label") && view.has("value"));
                 if (defaultView.equals("chart") && !canChart) throw new IllegalArgumentException("\"default\": \"chart\" needs the view to name a label and a value column");
             }
-            return new Recipe(id, title, command, firstLine, Set.copyOf(names), vars, List.copyOf(steps), view, defaultView);
+            return new Recipe(id, title, command, firstLine, Set.copyOf(names), vars, List.copyOf(steps), view, defaultView, environment(r.get("env")));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("recipe \"" + id + "\": " + e.getMessage());
         }
     }
+
+    /**
+     * What a recipe may ask the command to be run with. Only COLUMNS, and a plain width: it is how wide a program with no
+     * terminal (top) lays its lines out, and a recipe that needs the whole line says so here. Anything else is refused,
+     * so a recipe cannot change what a command does, only how wide it prints.
+     */
+    private static Map<String, String> environment(JsonNode e) {
+        if (e == null) return Map.of();
+        if (!e.isObject()) throw new IllegalArgumentException("\"env\" is an object such as {\"COLUMNS\": \"512\"}");
+        Map<String, String> out = new LinkedHashMap<>();
+        for (var f : e.properties()) {
+            if (!f.getKey().equals("COLUMNS")) throw new IllegalArgumentException("env: only COLUMNS can be set, not \"" + f.getKey() + "\"");
+            String v = f.getValue().asString();
+            if (!v.matches("[1-9][0-9]{1,3}") || Integer.parseInt(v) < 40 || Integer.parseInt(v) > 1000) throw new IllegalArgumentException("env: COLUMNS is a width from 40 to 1000");
+            out.put(f.getKey(), v);
+        }
+        return Map.copyOf(out);
+    }
+
+    Map<String, String> env() { return env; }
+
+    /** True if the command is one this recipe is for, before it has run (the output is not known yet). */
+    boolean appliesToCommand(String cmd) { return command.matcher(cmd.strip()).find(); }
 
     /** True if /render {@code name} asks for this recipe. */
     boolean answersTo(String name) { return names.contains(name); }

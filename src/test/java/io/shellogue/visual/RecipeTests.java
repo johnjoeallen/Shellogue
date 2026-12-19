@@ -569,6 +569,27 @@ class RecipeTests {
         assertThat(v.visualise("t", "B\n1\n")).as("A is required").isNull();
     }
 
+    @Test
+    void aRecipeCanAskForTheWidthItsCommandIsRunWith() {
+        assertThat(visual.environmentFor("top -b -n 1")).containsExactly(java.util.Map.entry("COLUMNS", "512"));
+        assertThat(visual.environmentFor("top -bn1 -w 200")).as("a width the user gave still wins, because COLUMNS is only a default").containsEntry("COLUMNS", "512");
+        assertThat(visual.environmentFor("df -h")).isEmpty();
+        assertThat(visual.environmentFor("COLUMNS=80 top -b -n 1")).as("the user chose a width: left alone").isEmpty();
+        assertThat(visual.environmentFor("top")).as("not a snapshot, so no recipe").isEmpty();
+        assertThat(visual.environmentFor(null)).isEmpty();
+        assertThat(Visualiser.withEnvironment("top -b -n 1 | head -3", visual.environmentFor("top -b -n 1 | head -3"))).isEqualTo("COLUMNS=512 top -b -n 1 | head -3");
+        assertThat(Visualiser.withEnvironment("df -h", java.util.Map.of())).isEqualTo("df -h");
+    }
+
+    @Test
+    void aRecipeMayOnlySetAPlainWidth() {
+        String head = "{\"id\":\"t\",\"match\":{\"command\":\"^t$\"},\"steps\":[{\"table\":{}}],\"view\":{\"type\":\"table\"},";
+        assertThat(Recipe.parse(head + "\"env\":{\"COLUMNS\":\"300\"}}").env()).containsEntry("COLUMNS", "300");
+        for (String bad : new String[] { "{\"PATH\":\"/tmp\"}", "{\"LD_PRELOAD\":\"x\"}", "{\"COLUMNS\":\"10\"}", "{\"COLUMNS\":\"5000\"}", "{\"COLUMNS\":\"1; rm -rf /\"}", "{\"COLUMNS\":\"$(id)\"}", "[\"COLUMNS\"]" }) {
+            assertThatThrownBy(() -> Recipe.parse(head + "\"env\":" + bad + "}")).as(bad).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
     // ---------------------------------------------------------------- ls, ss, pstree, vmstat
 
     @Test
