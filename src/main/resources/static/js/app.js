@@ -446,7 +446,7 @@ const handlers = {
     if (!w) return note(c, 'Nothing to stop', 'There is no running watch in this conversation.');
     stopWatch(w);
   },
-  pin: (c) => { if (visualOff(c, '/pin')) return; const b = target(c); if (!b) return; pin(b); },
+  pin: (c) => { const b = target(c); if (!b) return; pin(b); },
   export: (c, args) => {
     const b = target(c);
     if (!b) return;
@@ -728,6 +728,7 @@ function pin(b) {
   const title = b.dataset?.title || b.cmd;
   const i = state.pins.findIndex((p) => p.block === b);
   if (i >= 0) { state.pins.splice(i, 1); pinMounted.delete(b.id); refreshBlock(b); if (state.view === 'dashboard') renderDashboard(); return; }
+  if (b.dataset && b.view === 'raw') b.view = b.lastVisual || initialView(b.dataset);
   state.pins.push({ title, host: b.host, block: b });
   refreshBlock(b);
 }
@@ -786,9 +787,10 @@ function iconButton(label, paths, { onclick, on = false, pressed, fill = false, 
   const icon = s('svg', { viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': 'true', fill: fill ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
     ...paths.map((d) => s('path', { d })));
   return h('button', {
-    class: ('icon-btn ' + className + (on ? ' on' : '')).trim(), type: 'button', title: label, 'aria-label': label,
+    class: ('icon-btn ' + className + (on ? ' on' : '') + (disabled ? ' disabled' : '')).trim(), type: 'button', title: label, 'aria-label': label,
     ...(pressed === undefined ? {} : { 'aria-pressed': pressed ? 'true' : 'false' }),
-    onclick: (e) => { e.stopPropagation(); if (onclick) onclick(e); },
+    ...(disabled ? { 'aria-disabled': 'true' } : {}),
+    onclick: (e) => { e.stopPropagation(); if (!disabled && onclick) onclick(e); },
   }, icon);
 }
 
@@ -879,12 +881,20 @@ function exportButton(b) {
  * recorded, never text from the page). It stops by itself when the panel is closed, after ten minutes, or when the page goes.
  */
 function liveButton(b) {
-  return iconButton(b.liveOn ? 'Stop live updates' : 'Make this panel live: run the command again every 5 seconds', ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], {
-    className: 'live-btn' + (b.liveOn ? ' running' : ''), on: !!b.liveOn, pressed: !!b.liveOn, onclick: () => (b.liveOn || b.livePending ? stopLive(b) : startLive(b)),
+  const can = canGoLive(b);
+  const label = b.liveOn ? 'Stop live updates'
+    : can ? 'Make this panel live: run the command again every 5 seconds'
+    : 'Not live: this output is from before the page was loaded, and the server only repeats commands it ran for this page. Run the command again to make it live.';
+  return iconButton(label, ['M20 12a8 8 0 1 1-2.6-5.9', 'M20 4v5h-5'], {
+    className: 'live-btn' + (b.liveOn ? ' running' : ''), on: !!b.liveOn, pressed: !!b.liveOn, disabled: !can && !b.liveOn,
+    onclick: () => (b.liveOn || b.livePending ? stopLive(b) : startLive(b)),
   });
 }
 
-const canGoLive = (b) => b.live && !b.running && !b.replay && b.exit !== null && b.exit !== undefined;
+/** Whether a panel can be made live right now: it ran on a real shell in this page, not replayed from history. */
+const canGoLive = (b) => !!b.live && !b.running && !b.replay && b.exit !== null && b.exit !== undefined;
+/** Whether the panel came from a real shell at all (a replayed one did too): the live button is shown, and off when it cannot be used. */
+const fromRealShell = (b) => !!b.live || !!ownerOf(b)?.live;
 const ownerOf = (b) => state.conversations.find((c) => c.blocks.includes(b));
 
 function startLive(b) {
@@ -955,7 +965,7 @@ function outputCard(b) {
     },
   },
   h('div', { class: 'panel-actions' },
-    ...(!b.running && !folded ? [b.dataset ? visualToggle(b) : null, canGoLive(b) ? liveButton(b) : null, copyButton(b), offerVisual && b.dataset.kind === 'table' ? exportButton(b) : null, offerVisual ? pinButton(b) : null] : []),
+    ...(!b.running && !folded ? [b.dataset ? visualToggle(b) : null, fromRealShell(b) ? liveButton(b) : null, copyButton(b), b.dataset?.kind === 'table' ? exportButton(b) : null, b.dataset ? pinButton(b) : null] : []),
     collapseButton(b), b.running ? null : closeButton(b)),
   h('div', { class: 'meta' }, 'Shell output · ', h('span', { class: failed ? 'bad' : '', text: status }), ...ts, dur, b.liveOn ? [' · ', h('span', { class: 'live-note', text: `live, updated ${formatTime(b.refreshedAt || b.started)}` })] : [], folded ? ` · ${lineCount(b)}` : ''),
   showTitle && !folded ? h('h3', { text: b.dataset.title }) : null,
