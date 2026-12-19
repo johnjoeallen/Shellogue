@@ -13,6 +13,10 @@ The AI assistant answers a question that starts with `?`, for example `? why is 
 | **Chat only** | your earlier `?` questions in this conversation and the assistant's replies, so a follow-up such as `? and in /home` makes sense. No shell commands, no output. |
 | **Chat + shell** | the same, and also the commands you ran in this conversation and what they printed: the last few, newest first, at most about 8 KB. |
 
+## Questions about Shellogue
+
+When a question is about Shellogue itself, whatever the context level, the assistant is also sent a trimmed copy of Shellogue's own help: a one-line list of the help pages, and the one to three pages that fit the question (at most about 6 KB). That is the same text you read in [`/help`](help:help), so it contains nothing about you or your hosts. A question counts as being about Shellogue when it says *Shellogue*, names one of its commands such as `/pin` or `/visual`, or uses its own words (dashboard, pin icon, live panel, AI context, a keyboard shortcut for a panel). `? why is /var full` is not, and sends nothing extra. The note under each answer lists the help pages that were sent. A question that uses neither its name nor its own words is not recognised, and gets the ordinary answer.
+
 Passwords, keys and tokens are taken out of everything before it leaves, but that only catches the usual shapes. The output of real hosts reaches the provider's servers in **Chat + shell**, so use **Chat only** before you ask about anything you would not paste into a chat. Each answer says what was sent and to which provider. Nothing is sent until you ask.
 
 Whether the assistant is on, and its context level, are kept on the server for your account, so they are the same after a reload, an update, signing in again or using another browser.

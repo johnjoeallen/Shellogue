@@ -114,6 +114,7 @@ class AiController {
                     @Override public void sending(AiService.Sent sent, String endpoint, String model) {
                         audit.recordQuietly(user, "ai.ask", host.isBlank() ? "-" : host,
                                 "chat " + sent.exchanges() + " earlier; shell " + (sent.shell() ? sent.commands() + " commands, " + sent.bytes() + " bytes" : "none")
+                                        + (sent.help().isEmpty() ? "" : "; Shellogue help " + sent.help())
                                         + "; question " + questionChars + " chars", ip);
                         events.add(new Sending(sent, endpoint, model));
                     }
@@ -177,7 +178,7 @@ class AiController {
     }
 
     private static Map<String, Object> sentJson(AiService.Sent s) {
-        return Map.of("exchanges", s.exchanges(), "shell", s.shell(), "commands", s.commands(), "bytes", s.bytes());
+        return Map.of("exchanges", s.exchanges(), "shell", s.shell(), "commands", s.commands(), "bytes", s.bytes(), "help", s.help());
     }
 
     private static HttpStatus statusOf(AiFailure.Kind kind) {

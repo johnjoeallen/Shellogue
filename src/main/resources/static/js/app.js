@@ -349,7 +349,8 @@ function aiEntry(conv, e) {
   const s = ans.sent || {};
   const earlier = s.exchanges ? `${s.exchanges} earlier ${s.exchanges === 1 ? 'exchange' : 'exchanges'}` : '';
   const shell = s.shell ? `your last ${s.commands} command${s.commands === 1 ? '' : 's'} and their output (${Math.max(1, Math.round(s.bytes / 1024))} KB, secrets removed)` : '';
-  const parts = [earlier, shell].filter(Boolean);
+  const help = s.help?.length ? `Shellogue's own help pages (${s.help.map((p) => '/help ' + p).join(', ')})` : '';
+  const parts = [earlier, shell, help].filter(Boolean);
   const sent = ans.restored ? 'From an earlier session. What was sent with this question is not kept.' : parts.length
     ? `Sent with your question: ${parts.join(' and ')}${s.shell ? '' : ', and no shell commands or output'} to ${aiWhere()}.`
     : `Only your question was sent to ${aiWhere()}.`;
