@@ -1,0 +1,13 @@
+{
+  "id": "top",
+  "title": "Processes (a snapshot of top)",
+  "match": {
+    "command": "^top(?=.*\\s-[a-zA-Z]*b)(?=.*\\s-[a-zA-Z]*n\\s*1(?:\\s|$))(?!.*\\s-1(?:\\s|$)|.*\\s-[a-zA-Z]*[OEe])(\\s|$)",
+    "firstLine": "^top - "
+  },
+  "steps": [
+    { "table": { "skip": 5, "expectHeader": "^\\s*PID\\s+USER\\s" } },
+    { "convert": { "PID": "int", "VIRT": "kibibytes", "RES": "kibibytes", "SHR": "kibibytes", "%CPU": "number", "%MEM": "number" } }
+  ],
+  "view": { "type": "table", "label": "COMMAND", "value": "RES", "sortable": true }
+}

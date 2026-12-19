@@ -78,6 +78,29 @@ Commands with a visualisation today. The match is on the command's first word, t
 | `df -h` | Capacity bars per mount point, with used, size and free under each, and an arrow for the other columns | The standard table. `df -i` and `df -T` are not recognised. |
 | `free -h` | A ring of memory used against total, with used and available | Any of `-b`, `-k`, `-m`, `-g` or `-h`. |
 | `du -h` (also `-s`, `-k`, `-m`, `-b`, `-c`, `-d N`, `-a`) | Expandable tree of paths, largest first, each with a bar, its size and a percentage of the largest path (100%), coloured green to yellow to red as it grows | Not `--si`, `-H`, `--time` or `-0`. Without `-h`, sizes are read as 1 KiB blocks. A big directory shows its 2000 largest paths and sums the rest into "N smaller items" rows. Output over 1 MiB is not drawn. A pipe through `sort` is fine; lines that are not `size<tab>path` (permission errors) are skipped. |
+| `ls -l` (also `-la`, `-lh`, `-lS`, `-lt`) | Bars of file sizes, coloured green to yellow to red by size, with the permissions under the arrow. Directories are left out of the bars. | The long form only. `-g`, `-o`, `-G`, `-i`, `-s`, `-Z`, `--full-time` and `--time-style` change the columns, so those stay text. Names with runs of spaces are shown with single spaces. |
+| `ss` (`-tn`, `-tnp`, `-tuln`, `-a`) | Sortable table of sockets: state, queues, local and peer address, process | The default columns, with or without the `Netid` column that `-t -u` adds. `-s` (summary) stays text. |
+| `pstree` (also `-p`, `-n`, `-s`, `-u`) | Expandable tree of processes | Drawn with box characters or plain ones (`-A`, or a non-UTF-8 locale). `-G` and `-a` stay text. |
+| `vmstat` (also `vmstat 1 5`, `-a`, `-w`, `-S M`) | Lines of user, system, I/O-wait and steal CPU over the samples, with the full table under Table | Needs two or more samples for a line (one sample opens as the table). `-s`, `-d`, `-D`, `-f`, `-m`, `-p` and `-t` stay text. |
+| `top -b -n 1` (also `-bn1`, `-w N`) | Sortable table of every process: CPU, memory, size and state, with the memory columns read as bytes (`3.3g` and bare KiB alike) | A single snapshot only. `top` on its own, `-b` without `-n 1`, `-1`, `-e`, `-E` and `-O` stay text. The summary lines above the table are not shown. |
+| `df -i` | Bars of inode use per mount point, coloured as they fill | Not with `-h`. Filesystems that report no inodes (`-`) are left out. |
+| `uptime` | Bars of the 1, 5 and 15 minute load average | The default output; `-p` and `-s` stay text. |
+| `swapon --show` | Sortable table of swap areas | Not with `--bytes`, `--raw`, `--noheadings` or `--output`. |
+| `findmnt -J` | Expandable tree of mounts, with source and file system type | Needs the JSON flag. Plain `findmnt` stays text. |
+| `lsof -i` | Sortable table of open network files | Not with `-F`, `-t`, `-r` or `-s`, which change the output. |
+| `who` | Table of logged-in sessions | The default columns; `-a`, `-b`, `-H` and similar stay text. |
+| `w` | Table of sessions with what each is running | The default output; `-s`, `-f` and `-i` stay text. |
+| `crontab -l` | Table of schedule and command, without comments and variables | `-u user` is accepted. `@reboot` style schedules work. |
+| `git log --oneline` | Table of commit and subject | Not with `--graph`, `--format` or `--pretty`. |
+| `git diff --stat` | Bars of changed lines per file, coloured green to red | Not with `--shortstat`, `--numstat` or `--stat-width`. Binary files are left out. |
+| `git diff` | A document with a heading for each file (with `+added −removed`) and its lines coloured | The patch form only; the output must start with the diff. |
+| `iostat -x` (also `-dx`) | Bars of disk utilisation (`%util`), coloured as they fill, with every column under Table | One report. Without `-x`, or with an interval and count, it stays text. |
+| `systemctl` (also `list-units`, `--failed`, `--type=service`) | Sortable table of units: load, active, sub state, description | Not `status`, `show`, `cat`, `list-unit-files` or `list-timers`. |
+| `journalctl -o json` | Sortable table of time (UTC), priority, unit, identifier and message | Needs `-o json` (not `json-pretty`). A count such as `-n 200` keeps it small. |
+| `docker ps` (also `docker container ls`) | Sortable table of containers | Not with `--format` or `-q`. |
+| `docker stats --no-stream` | Bars of CPU use per container, with the rest of the columns under Table | Needs `--no-stream`, or the command never ends. |
+| `docker images` | Sortable table of images | Not with `--format`, `-q` or `--digests`. |
+| `ping -c N host` | A line of the round-trip time in milliseconds over the replies | Needs a count, or the command never ends. `-f` and `-q` stay text. |
 | `lsblk -J` | Expandable tree of block devices | Needs the JSON flag. Plain `lsblk` stays text. |
 | `ps -eo pid,user,rss,comm` | Sortable table | Exactly those four columns in that order. Plain `ps aux` stays text. |
 | `ip -j addr` (also `link`, `-json`) | Sortable table of interfaces: state, MTU, MAC, first address | Needs the JSON flag. Plain `ip addr` stays text. |
@@ -125,7 +148,7 @@ The pipeline is deterministic. Raw output is always stored, and anything that do
 
 ![Flow from SSH command output through the raw store, format detection and adapters to a typed dataset, then tables, charts and trees, or a raw text block](docs/images/diagram-visualisation-pipeline.png)
 
-Planned recipes: `ss`, `vmstat`, `docker ps`, `docker stats`, `systemctl`, `journalctl -o json` and `git diff`.
+Planned recipes: `last`, `mpstat`, `kubectl get`, and `git status`.
 
 ### Slash commands
 
@@ -310,7 +333,7 @@ The integration tests start their own PostgreSQL and the SSH harness through Tes
 | The AI assistant: turn it on with a key, the service's address and a model name (the key is an application secret). Limits are optional | `SHELLOGUE_AI_API_KEY`, `_BASE_URL`, `_MODEL` (and `_TIMEOUT`, `_MAX_DURATION`, `_MAX_TOKENS`, `_MAX_CONTEXT_BYTES`, `_MAX_CHAT_EXCHANGES`, `_MAX_CHAT_BYTES`, `_REQUESTS_PER_HOUR`, `_DEMO_LIMIT`, `_CONCURRENCY`) | off until all three are set; `60s` of silence, `180s` in all, `1024`, `8192`, `6`, `6144`, `30`, `50`, `4` |
 | Chats open at once: per host account, per demo account | `SHELLOGUE_CHATS_PER_HOST_ACCOUNT`, `SHELLOGUE_CHATS_PER_DEMO_USER` | `6`, `2` |
 | Minutes a terminal may run with no page attached before it is closed | `SHELLOGUE_TERMINALS_DETACHED_MINUTES` | `15` |
-| Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd` |
+| Comma-separated safe command names | `SHELLOGUE_ALLOWED_COMMANDS` | `ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,du,free,ls,pwd,lsblk,findmnt,ss,pstree,lsof,vmstat,iostat,nproc,lscpu,lsmem,lspci,lsusb,cd` |
 | Failed sign-ins per account / per address before sign-in locks, and the window | `SHELLOGUE_LOGIN_MAX_FAILURES`, `_MAX_FAILURES_PER_IP`, `_WINDOW_MINUTES` | `5`, `20`, `15` |
 | SMTP for emailed sign-in and reset links (blank host: off) | `SHELLOGUE_SMTP_HOST`, `_PORT`, `_STARTTLS`, `_FROM` | unset, `587`, `true`, the username |
 | SMTP credentials (Ignition secrets, never `.env`) | `SHELLOGUE_SMTP_USERNAME`, `SHELLOGUE_SMTP_PASSWORD` | unset |

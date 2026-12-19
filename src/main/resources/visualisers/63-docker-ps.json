@@ -1,0 +1,12 @@
+{
+  "id": "docker-ps",
+  "title": "Containers",
+  "match": {
+    "command": "^docker\\s+(?:container\\s+)?(?:ps|ls)(?!.*\\s(?:--format|-q|--quiet)\\b)(\\s|$)",
+    "firstLine": "^CONTAINER ID\\s+IMAGE\\s"
+  },
+  "steps": [
+    { "table": { "delimiter": "columns" } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

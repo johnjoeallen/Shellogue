@@ -1,0 +1,11 @@
+{
+  "id": "crontab",
+  "title": "Scheduled jobs",
+  "match": {
+    "command": "^crontab(?:\\s+-u\\s+\\S+)?\\s+-l\\s*$"
+  },
+  "steps": [
+    { "extract": { "pattern": "^(?!\\s*#)(?![A-Za-z_][A-Za-z0-9_]*\\s*=)\\s*(@\\w+|\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+)\\s+(\\S.*?)\\s*$", "columns": ["Schedule", "Command"] } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

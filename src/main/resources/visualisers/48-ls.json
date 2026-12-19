@@ -1,0 +1,21 @@
+{
+  "id": "ls",
+  "title": "Files by size",
+  "match": {
+    "command": "^ls(?!.*(\\s-[a-zA-Z]*[goGisZ]|\\s--(time-style|full-time|no-group|author|inode|size|context)))\\s(?:.*\\s)?-[a-zA-Z]*l",
+    "firstLine": "^(?:total\\s+\\d|[-dlbcps][-rwxsStTl]{9}[.+@]?\\s)"
+  },
+  "vars": {
+    "human": {
+      "default": false,
+      "rules": [ { "arg": "^--human-readable$|^-[a-zA-Z]*h[a-zA-Z]*$", "value": true } ]
+    }
+  },
+  "steps": [
+    { "table": { "header": false, "columns": ["Mode", "Links", "Owner", "Group", "Size", "Month", "Day", "Time", "Name"], "ragged": true } },
+    { "filter": { "column": "Mode", "matches": "^[-lpsbc][-rwxsStTl]{9}[.+@]?$" } },
+    { "when": { "var": "human", "is": true }, "convert": { "Size": "size" } },
+    { "when": { "var": "human", "is": false }, "convert": { "Size": { "as": "int", "unit": "bytes" } } }
+  ],
+  "view": { "type": "bars", "label": "Name", "value": "Size", "colour": "scale", "tooltip": "Mode" }
+}

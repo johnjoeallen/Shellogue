@@ -1,0 +1,13 @@
+{
+  "id": "git-log",
+  "title": "Commits",
+  "match": {
+    "command": "^git\\s+log(?=.*\\s--oneline)(?!.*\\s--(?:graph|format|pretty|stat|name-only|name-status|numstat|shortstat|patch|decorate=no)\\b)(\\s|$)",
+    "firstLine": "^[0-9a-f]{7,40}\\s+\\S"
+  },
+  "steps": [
+    { "table": { "header": false, "columns": ["Commit", "Subject"], "ragged": true } },
+    { "filter": { "column": "Commit", "matches": "^[0-9a-f]{7,40}$" } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

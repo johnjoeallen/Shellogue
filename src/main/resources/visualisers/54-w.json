@@ -1,0 +1,12 @@
+{
+  "id": "w",
+  "title": "Who is logged in and what they run",
+  "match": {
+    "command": "^w(?!.*\\s-[a-zA-Z]*[sfiV])(\\s|$)",
+    "firstLine": "^\\s*\\d\\d:\\d\\d:\\d\\d\\s+up\\s"
+  },
+  "steps": [
+    { "table": { "skip": 1, "expectHeader": "^USER\\s+TTY\\s", "ragged": true } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

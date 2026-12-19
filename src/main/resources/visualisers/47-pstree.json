@@ -1,0 +1,11 @@
+{
+  "id": "pstree",
+  "title": "Process tree",
+  "match": {
+    "command": "^pstree(?!.*\\s-[a-zA-Z]*[aG])(\\s|$)"
+  },
+  "steps": [
+    { "pstree": true }
+  ],
+  "view": { "type": "tree" }
+}

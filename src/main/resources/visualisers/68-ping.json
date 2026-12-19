@@ -1,0 +1,13 @@
+{
+  "id": "ping",
+  "title": "Round-trip time",
+  "match": {
+    "command": "^ping6?(?=.*\\s-[a-zA-Z]*c\\s*\\d|.*\\s--count)(?!.*\\s-[a-zA-Z]*[fq]\\b)(\\s|$)"
+  },
+  "steps": [
+    { "extract": { "pattern": "(?:icmp_)?seq=(\\d+)\\s+(?:ttl|hlim)=\\d+\\s+time=(\\d+(?:\\.\\d+)?)\\s*ms", "columns": ["Sequence", "Time"] } },
+    { "convert": { "Sequence": "int", "Time": { "as": "number", "unit": "ms" } } }
+  ],
+  "view": { "type": "lines", "series": ["Time"], "unit": "ms" },
+  "default": "chart"
+}

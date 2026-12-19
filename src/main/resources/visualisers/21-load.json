@@ -1,0 +1,14 @@
+{
+  "id": "load",
+  "title": "Load average",
+  "match": {
+    "command": "^uptime(\\s|$)",
+    "firstLine": "\\bup\\s"
+  },
+  "steps": [
+    { "extract": { "pattern": "load averages?:\\s+(\\d+\\.\\d+),?\\s+(\\d+\\.\\d+),?\\s+(\\d+\\.\\d+)", "columns": ["1 minute", "5 minutes", "15 minutes"] } },
+    { "unpivot": { "nameColumn": "Period", "valueColumn": "Load" } },
+    { "convert": { "Load": "number" } }
+  ],
+  "view": { "type": "bars", "label": "Period", "value": "Load" }
+}

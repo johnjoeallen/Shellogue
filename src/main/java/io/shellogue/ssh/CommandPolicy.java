@@ -2,6 +2,7 @@ package io.shellogue.ssh;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -30,12 +31,26 @@ public class CommandPolicy {
     /** Safe to run with no arguments only, because an argument can change state or be used to read data. */
     private static final Set<String> NO_ARGUMENTS = Set.of("date", "hostname", "pwd", "uptime", "whoami");
 
+    /**
+     * Options that turn an informative command into one that acts, never ends or reads a file the user did not name as an
+     * argument to look at. Each is matched as a whole word of the arguments.
+     */
+    private static final Map<String, Pattern> FORBIDDEN = Map.of(
+            "ss", forbid("-[a-zA-Z]*[KNFE][a-zA-Z]*", "--kill", "--net", "--filter", "--events"), // -K closes sockets; -F reads a filter file; -E never ends
+            "lsof", forbid("-[a-zA-Z]*r\\d*", "\\+r\\d*"), // repeat mode never ends
+            "du", forbid("--files0-from=\\S*"), // names listed in a file, which are echoed back in error messages
+            "findmnt", forbid("-[a-zA-Z]*[Fw][a-zA-Z]*", "--tab-file", "--poll")); // another table file; waiting for changes
+
+    private static Pattern forbid(String... words) {
+        return Pattern.compile("(?:^| )(?:" + String.join("|", words) + ")(?=[ =]|$)");
+    }
+
     private final boolean enabled;
     private final Set<String> allowed;
 
     public CommandPolicy(
             @Value("${shellogue.commands.restrict:false}") boolean enabled,
-            @Value("${shellogue.commands.allowed:ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,free,ls,pwd,lsblk,cd}") String allowed) {
+            @Value("${shellogue.commands.allowed:ps,who,whoami,id,uname,hostname,uptime,date,w,last,df,du,free,ls,pwd,lsblk,findmnt,ss,pstree,lsof,vmstat,iostat,nproc,lscpu,lsmem,lspci,lsusb,cd}") String allowed) {
         this.enabled = enabled;
         this.allowed = new LinkedHashSet<>(Arrays.stream(allowed.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());
     }
@@ -57,6 +72,8 @@ public class CommandPolicy {
         }
         if (args.isEmpty()) return;
         if (NO_ARGUMENTS.contains(name)) throw refused("'" + name + "' does not take arguments here.");
+        Pattern banned = FORBIDDEN.get(name);
+        if (banned != null && banned.matcher(args).find()) throw refused("That option of '" + name + "' is not allowed here.");
         if (!ARGUMENTS.matcher(args).matches()) {
             throw refused("Only plain arguments are allowed: no pipes, chaining, redirects, quotes, variables, globs or substitution.");
         }

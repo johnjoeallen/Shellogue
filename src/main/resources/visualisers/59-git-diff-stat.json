@@ -1,0 +1,13 @@
+{
+  "id": "git-diff-stat",
+  "title": "Changed lines by file",
+  "match": {
+    "command": "^git\\s+diff(?=.*\\s--stat)(?!.*\\s--(?:stat-width|stat-name-width|stat-graph-width|shortstat|numstat|summary|name-only|name-status|patch|compact-summary)\\b)(\\s|$)",
+    "firstLine": "^\\s*\\S.*\\s\\|\\s+\\d+"
+  },
+  "steps": [
+    { "extract": { "pattern": "^\\s*(\\S.*?)\\s+\\|\\s+(\\d+)(?:\\s+([+-]*))?\\s*$", "columns": ["File", "Changes", "Graph"] } },
+    { "convert": { "Changes": "int" } }
+  ],
+  "view": { "type": "bars", "label": "File", "value": "Changes", "colour": "scale", "tooltip": "Graph" }
+}

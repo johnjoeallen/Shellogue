@@ -1,0 +1,13 @@
+{
+  "id": "lsof",
+  "title": "Open network files",
+  "match": {
+    "command": "^lsof(?=.*\\s-[a-zA-Z]*i)(?!.*\\s-[a-zA-Z]*[Ftrs+]\\b)(\\s|$)",
+    "firstLine": "^COMMAND\\s+PID\\s+(?:TID\\s+)?USER\\s+FD\\s+TYPE\\s+DEVICE\\s+SIZE/OFF\\s+NODE\\s+NAME\\s*$"
+  },
+  "steps": [
+    { "table": { "ragged": true } },
+    { "convert": { "PID": "int" } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

@@ -36,7 +36,7 @@ final class Steps {
 
     // ---------------------------------------------------------------- parsing
 
-    static final Set<String> OPERATIONS = Set.of("json", "path", "table", "rows", "filter", "unpivot", "convert", "tree", "pathtree", "document", "csv", "outline");
+    static final Set<String> OPERATIONS = Set.of("json", "path", "table", "rows", "filter", "unpivot", "convert", "tree", "pathtree", "pstree", "extract", "jsonlines", "document", "csv", "outline");
 
     /** Reads one step. {@code vars} are the variable names the recipe declares. */
     static Step parse(JsonNode def, Set<String> vars) {
@@ -61,6 +61,9 @@ final class Steps {
             case "convert" -> ConvertStep.parse(body, vars);
             case "tree" -> TreeStep.parse(body);
             case "pathtree" -> PathTreeStep.parse(body);
+            case "pstree" -> new PsTreeStep();
+            case "extract" -> ExtractStep.parse(body);
+            case "jsonlines" -> new JsonLinesStep();
             case "document" -> DocumentStep.parse(body);
             case "csv" -> CsvStep.parse(body);
             case "outline" -> new OutlineStep();
@@ -88,6 +91,25 @@ final class Steps {
         }
     }
 
+    /** Text of one JSON object a line (journalctl -o json) to a JSON list of them. Fails on any line that is not an object. */
+    private record JsonLinesStep() implements Step {
+        @Override public Data apply(Data in, Run run) {
+            String text = need(in, Data.Text.class, "jsonlines").value();
+            tools.jackson.databind.node.ArrayNode out = MAPPER.createArrayNode();
+            for (String line : text.split("\n")) {
+                if (line.isBlank()) continue;
+                run.guard().check();
+                JsonNode n;
+                try { n = MAPPER.readTree(line); } catch (RuntimeException e) { throw new RecipeFailure("a line is not JSON"); }
+                if (!n.isObject()) throw new RecipeFailure("a line is not a JSON object");
+                out.add(n);
+                if (out.size() > MAX_ROWS) throw new RecipeFailure("more than " + MAX_ROWS + " lines");
+            }
+            if (out.size() == 0) throw new RecipeFailure("no lines");
+            return new Data.Json(out);
+        }
+    }
+
     /** Picks a value out of JSON by a dotted path, such as {@code blockdevices} or {@code a.b}. */
     private record PathStep(String path) implements Step {
         @Override public Data apply(Data in, Run run) {
@@ -107,14 +129,20 @@ final class Steps {
      * as {@code free}, whose rows start with a label the header lacks); {@code ragged} lets rows have fewer fields.
      * Extra fields join the last column, so a mount point with a space in it stays whole.
      */
-    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs, int maxRows) implements Step {
+    private record TableStep(Pattern expectHeader, List<String> columns, boolean header, String leadingLabel, boolean ragged, boolean tabs, boolean aligned, int maxRows, int skip) implements Step {
         static TableStep parse(JsonNode b) {
-            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter", "maxRows");
+            known(b, "expectHeader", "columns", "header", "leadingLabel", "ragged", "delimiter", "maxRows", "skip");
             boolean header = !b.has("header") || b.get("header").asBoolean(true);
             List<String> columns = b.has("columns") ? strings(b.get("columns"), "columns") : null;
             if (!header && columns == null) throw new IllegalArgumentException("table: without a header line, \"columns\" must name the columns");
             return new TableStep(b.has("expectHeader") ? pattern(b.get("expectHeader").asString()) : null, columns, header,
-                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), tabs(b), maxRows(b));
+                    text(b, "leadingLabel", null, false), b.has("ragged") && b.get("ragged").asBoolean(), "\t".equals(delimiter(b)), "columns".equals(delimiter(b)), maxRows(b), skip(b));
+        }
+
+        private static int skip(JsonNode b) {
+            int n = b.has("skip") ? b.get("skip").asInt(-1) : 0;
+            if (n < 0 || n > 10) throw new IllegalArgumentException("table: \"skip\" is a number of lines, 0 to 10");
+            return n;
         }
 
         private static int maxRows(JsonNode b) {
@@ -123,10 +151,11 @@ final class Steps {
             return n;
         }
 
-        private static boolean tabs(JsonNode b) {
-            String d = text(b, "delimiter", null, false);
-            if (d != null && !d.equals("\t") && !d.equals("whitespace")) throw new IllegalArgumentException("table: \"delimiter\" is \"whitespace\" (the default) or a tab, \"\\t\"");
-            return "\t".equals(d);
+        private static String delimiter(JsonNode b) {
+            String d = text(b, "delimiter", "whitespace", false);
+            if (!Set.of("whitespace", "\t", "columns").contains(d)) throw new IllegalArgumentException("table: \"delimiter\" is \"whitespace\" (the default), a tab \"\\t\", or \"columns\" (read the columns by where the header's names start)");
+            if (d.equals("columns") && b.has("header") && !b.get("header").asBoolean(true)) throw new IllegalArgumentException("table: \"columns\" needs the header line, which tells where the columns are");
+            return d;
         }
 
         @Override public Data apply(Data in, Run run) {
@@ -135,12 +164,21 @@ final class Steps {
             for (String l : text.split("\n")) if (!l.isBlank()) lines.add(l);
             if (lines.isEmpty()) throw new RecipeFailure("no output");
             List<String> names = columns;
-            int first = 0;
+            if (skip >= lines.size()) throw new RecipeFailure("fewer lines than the table skips");
+            List<Integer> starts = null;
+            int first = skip; // lines before the header (vmstat's grouping line) are not part of the table
             if (header) {
-                String head = lines.get(0);
+                String head = lines.get(skip);
                 if (expectHeader != null && !run.guard().find(expectHeader, head)) throw new RecipeFailure("the header line is not the expected one");
-                if (names == null) names = Arrays.asList(head.trim().split("\\s+"));
-                first = 1;
+                if (aligned) {
+                    Matcher words = Pattern.compile("\\S+(?: \\S+)*").matcher(head);
+                    List<String> found = new ArrayList<>();
+                    starts = new ArrayList<>();
+                    while (words.find()) { found.add(words.group()); starts.add(words.start()); }
+                    if (names != null && names.size() != found.size()) throw new RecipeFailure("the header has " + found.size() + " columns, expected " + names.size());
+                    if (names == null) names = found;
+                } else if (names == null) names = Arrays.asList(head.trim().split("\\s+"));
+                first = skip + 1;
             }
             List<Data.Col> cols = new ArrayList<>();
             if (leadingLabel != null) cols.add(new Data.Col(leadingLabel, "string", null));
@@ -149,6 +187,19 @@ final class Steps {
             for (int i = first; i < lines.size(); i++) {
                 run.guard().check();
                 // With tabs, the fields keep their own spaces, so a path with two spaces in a row comes through as it was.
+                if (aligned) {
+                    String line = lines.get(i);
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int c = 0; c < names.size(); c++) {
+                        int from = Math.min(starts.get(c), line.length());
+                        int to = c + 1 < names.size() ? Math.min(starts.get(c + 1), line.length()) : line.length();
+                        String cell = line.substring(from, to).strip();
+                        row.put(names.get(c), cell.isEmpty() ? null : cell);
+                    }
+                    rows.add(row);
+                    if (rows.size() > maxRows) throw new RecipeFailure("more than " + maxRows + " rows");
+                    continue;
+                }
                 String[] f = tabs ? lines.get(i).split("\t", names.size() + (leadingLabel != null ? 1 : 0)) : lines.get(i).trim().split("\\s+");
                 int at = 0;
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -260,7 +311,7 @@ final class Steps {
      * A value that does not read as that type fails the recipe: nothing is guessed.
      */
     private record ConvertStep(Map<String, Spec> columns) implements Step {
-        record Spec(String as, Object times, String unit) { }
+        record Spec(String as, Object times, String unit, List<String> except) { }
 
         static ConvertStep parse(JsonNode b, Set<String> vars) {
             if (!b.isObject() || b.size() == 0) throw new IllegalArgumentException("convert: map column names to a type");
@@ -268,8 +319,8 @@ final class Steps {
             for (var e : b.properties()) {
                 JsonNode v = e.getValue();
                 String as = v.isObject() ? text(v, "as", null, true) : v.asString();
-                if (v.isObject()) known(v, "as", "times", "unit");
-                if (!Set.of("size", "percent", "int", "number").contains(as)) throw new IllegalArgumentException("convert: unknown type \"" + as + "\" for " + e.getKey());
+                if (v.isObject()) known(v, "as", "times", "unit", "except");
+                if (!Set.of("size", "percent", "int", "number", "microseconds", "kibibytes").contains(as)) throw new IllegalArgumentException("convert: unknown type \"" + as + "\" for " + e.getKey());
                 Object times = null;
                 if (v.isObject() && v.has("times")) {
                     JsonNode t = v.get("times");
@@ -279,20 +330,26 @@ final class Steps {
                     } else if (t.isNumber()) times = t.numberValue();
                     else throw new IllegalArgumentException("convert: \"times\" must be a number or a $variable");
                 }
-                String unit = v.isObject() ? text(v, "unit", null, false) : switch (as) { case "size" -> "bytes"; case "percent" -> "percent"; default -> null; };
-                if (v.isObject() && unit == null) unit = switch (as) { case "size" -> "bytes"; case "percent" -> "percent"; default -> null; };
-                m.put(e.getKey(), new Spec(as, times, unit));
+                String unit = v.isObject() ? text(v, "unit", null, false) : switch (as) { case "size", "kibibytes" -> "bytes"; case "percent" -> "percent"; default -> null; };
+                if (v.isObject() && unit == null) unit = switch (as) { case "size", "kibibytes" -> "bytes"; case "percent" -> "percent"; default -> null; };
+                List<String> except = v.isObject() && v.has("except") ? strings(v.get("except"), "except") : List.of();
+                if (!except.isEmpty() && !e.getKey().equals("*")) throw new IllegalArgumentException("convert: \"except\" only goes with \"*\"");
+                m.put(e.getKey(), new Spec(as, times, unit, except));
             }
             return new ConvertStep(m);
         }
 
         private static final Pattern SIZE = Pattern.compile("^(\\d+(?:\\.\\d+)?)([KMGTP])?i?B?$", Pattern.CASE_INSENSITIVE);
-        private static final Pattern PERCENT = Pattern.compile("^(\\d{1,3})%$");
+        private static final Pattern KIBI = Pattern.compile("^(\\d+(?:\\.\\d+)?)([kmgtpKMGTP])?$");
+        private static final Pattern PERCENT = Pattern.compile("^(\\d{1,4}(?:\\.\\d+)?)%$");
         private static final Pattern INT = Pattern.compile("^\\d{1,18}$");
         private static final Pattern NUMBER = Pattern.compile("^-?\\d{1,18}(?:\\.\\d+)?$");
 
         @Override public Data apply(Data in, Run run) {
             Data.Table t = need(in, Data.Table.class, "convert");
+            Map<String, Spec> columns = new LinkedHashMap<>(this.columns); // "*" stands for every column not named
+            Spec rest = columns.remove("*");
+            if (rest != null) for (Data.Col c : t.columns()) if (!rest.except().contains(c.name())) columns.putIfAbsent(c.name(), rest);
             for (String name : columns.keySet()) if (t.column(name) == null) throw new RecipeFailure("no column \"" + name + "\"");
             List<Map<String, Object>> rows = new ArrayList<>();
             for (Map<String, Object> r : t.rows()) {
@@ -301,12 +358,22 @@ final class Steps {
                 for (var e : columns.entrySet()) {
                     Object v = r.get(e.getKey());
                     if (!(v instanceof String s)) throw new RecipeFailure("\"" + e.getKey() + "\" has no value");
-                    row.put(e.getKey(), convert(s.strip(), e.getValue(), run));
+                    row.put(e.getKey(), e.getValue().as().equals("microseconds") ? time(s.strip()) : convert(s.strip(), e.getValue(), run));
                 }
                 rows.add(row);
             }
-            List<Data.Col> cols = t.columns().stream().map(c -> columns.containsKey(c.name()) ? new Data.Col(c.name(), "number", columns.get(c.name()).unit()) : c).toList();
+            List<Data.Col> cols = t.columns().stream().map(c -> columns.containsKey(c.name()) ? new Data.Col(c.name(), columns.get(c.name()).as().equals("microseconds") ? "string" : "number", columns.get(c.name()).unit()) : c).toList();
             return new Data.Table(cols, rows);
+        }
+
+        private static final java.time.format.DateTimeFormatter TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(java.time.ZoneOffset.UTC);
+
+        /** Microseconds since 1970 (journalctl's __REALTIME_TIMESTAMP) as "2024-12-18 10:19:05", in UTC. */
+        private static String time(String s) {
+            if (!INT.matcher(s).matches()) throw new RecipeFailure("\"" + s + "\" is not a time");
+            long micros = Long.parseLong(s);
+            if (micros < 0 || micros > 253_402_300_799_000_000L) throw new RecipeFailure("\"" + s + "\" is not a plausible time");
+            return TIME.format(java.time.Instant.ofEpochSecond(micros / 1_000_000L));
         }
 
         private static Number convert(String s, Spec spec, Run run) {
@@ -324,6 +391,12 @@ final class Steps {
                     if (!m.matches()) throw new RecipeFailure("\"" + s + "\" is not a size");
                     value = Double.parseDouble(m.group(1)) * (m.group(2) == null ? 1 : Math.pow(1024, "KMGTP".indexOf(Character.toUpperCase(m.group(2).charAt(0))) + 1));
                     return tidy(value * times);
+                }
+                case "kibibytes" -> { // top's VIRT, RES and SHR: a bare number is KiB, and a letter says the unit (m, g, t, p)
+                    m = KIBI.matcher(s);
+                    if (!m.matches()) throw new RecipeFailure("\"" + s + "\" is not a size in KiB");
+                    int power = m.group(2) == null ? 1 : "kmgtp".indexOf(Character.toLowerCase(m.group(2).charAt(0))) + 1;
+                    return tidy(Double.parseDouble(m.group(1)) * Math.pow(1024, power) * times);
                 }
                 case "percent" -> {
                     m = PERCENT.matcher(s);
@@ -465,6 +538,128 @@ final class Steps {
     }
 
     /**
+     * Text to a table with a regular expression: every line it matches gives a row, one column for each group, and a line
+     * it does not match is skipped (legends, notes, blank lines). For output that is not a plain table: a sentence such as
+     * uptime's, a bullet before some rows, a "|" between a name and a count. A group that did not take part is left empty.
+     * Fails if no line matches.
+     */
+    private record ExtractStep(Pattern pattern, List<String> columns) implements Step {
+        static ExtractStep parse(JsonNode b) {
+            known(b, "pattern", "columns");
+            Pattern p = Steps.pattern(text(b, "pattern", null, true));
+            if (!b.has("columns")) throw new IllegalArgumentException("extract: \"columns\" names one column for each group");
+            List<String> columns = strings(b.get("columns"), "columns");
+            if (p.matcher("").groupCount() != columns.size()) throw new IllegalArgumentException("extract: the pattern has " + p.matcher("").groupCount() + " groups and there are " + columns.size() + " columns; give one column for each group");
+            return new ExtractStep(p, columns);
+        }
+
+        @Override public Data apply(Data in, Run run) {
+            String text = need(in, Data.Text.class, "extract").value();
+            List<Data.Col> cols = columns.stream().map(n -> new Data.Col(n, null, null)).toList();
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (String line : text.split("\n")) {
+                run.guard().check();
+                Matcher m = run.guard().matcher(pattern, line);
+                if (!m.find()) continue;
+                Map<String, Object> row = new LinkedHashMap<>();
+                for (int i = 0; i < columns.size(); i++) row.put(columns.get(i), m.group(i + 1));
+                rows.add(row);
+                if (rows.size() > MAX_ROWS) throw new RecipeFailure("more than " + MAX_ROWS + " rows");
+            }
+            if (rows.isEmpty()) throw new RecipeFailure("no line matched");
+            return new Data.Table(cols, rows);
+        }
+    }
+
+    /**
+     * The text of {@code pstree} (drawn with box characters, or with plain ones outside a UTF-8 locale) to a tree. A line is a chain of names joined by "─"; "─┬─" opens
+     * a branch, and a later line that starts with "├─" or "└─" in the same column is another child of the name before that
+     * "┬". Anything that does not fit this ({@code -a}, a stray character) fails, so a wrong tree is not drawn.
+     */
+    private record PsTreeStep() implements Step {
+        private static final int DEPTH = 64;
+
+        private static final class P {
+            final String name; final List<P> kids = new ArrayList<>();
+            P(String name) { this.name = name; }
+        }
+
+        @Override public Data apply(Data in, Run run) {
+            String text = need(in, Data.Text.class, "pstree").value();
+            List<P> roots = new ArrayList<>();
+            Map<Integer, P> branch = new java.util.HashMap<>(); // column of a "┬" -> the process before it
+            int count = 0;
+            for (String line : text.split("\n")) {
+                if (line.isBlank()) continue;
+                run.guard().check();
+                int[] c = drawn(line.stripTrailing()).codePoints().toArray();
+                int n = c.length, i = 0;
+                P parent = null;
+                while (i < n && (c[i] == ' ' || c[i] == '\u2502')) i++;
+                if (i < n && (c[i] == '\u251c' || c[i] == '\u2514')) {
+                    parent = branch.get(i);
+                    if (parent == null) throw new RecipeFailure("a branch with nothing above it");
+                    i++;
+                    if (i >= n || c[i] != '\u2500') throw new RecipeFailure("a branch without its line");
+                    while (i < n && c[i] == '\u2500') i++;
+                } else if (i > 0 || !roots.isEmpty()) {
+                    throw new RecipeFailure("a line that does not start a branch");
+                }
+                while (true) {
+                    int start = i;
+                    while (i < n && c[i] != '\u2500') i++;
+                    String name = new String(c, start, i - start).strip();
+                    if (name.isEmpty() || name.indexOf('\u2502') >= 0 || name.indexOf('\u251c') >= 0 || name.indexOf('\u2514') >= 0) throw new RecipeFailure("no process name");
+                    if (++count > MAX_NODES) throw new RecipeFailure("the tree is too large");
+                    P node = new P(name);
+                    (parent == null ? roots : parent.kids).add(node);
+                    parent = node;
+                    if (i >= n) break;
+                    while (i < n && c[i] == '\u2500') i++;
+                    if (i < n && c[i] == '\u252c') { // "┬": more children below, in this column
+                        branch.put(i, node);
+                        i++;
+                        if (i >= n || c[i] != '\u2500') throw new RecipeFailure("a branch without its line");
+                        while (i < n && c[i] == '\u2500') i++;
+                    }
+                    if (i >= n) throw new RecipeFailure("a line ends in a connector");
+                }
+            }
+            if (roots.size() != 1 || count < 2) throw new RecipeFailure("not a process tree");
+            return new Data.Tree(List.of(node(roots.get(0), 0, run)));
+        }
+
+        /**
+         * The plain-character form pstree draws outside a UTF-8 locale ("-+-", "|-", "`-", "---") written as the box
+         * characters, one for one, so columns still line up. Output already in box characters is left alone.
+         */
+        private static String drawn(String line) {
+            if (line.indexOf('\u2500') >= 0) return line;
+            StringBuilder lead = new StringBuilder();
+            int i = 0;
+            while (i < line.length()) {
+                char ch = line.charAt(i);
+                boolean next = i + 1 < line.length() && line.charAt(i + 1) == '-';
+                if (ch == ' ') lead.append(' ');
+                else if (ch == '|' && !next) lead.append('\u2502');
+                else if (ch == '|') { lead.append("\u251c\u2500"); i += 2; break; }
+                else if (ch == '`' && next) { lead.append("\u2514\u2500"); i += 2; break; }
+                else break;
+                i++;
+            }
+            return lead + line.substring(i).replace("-+-", "\u2500\u252c\u2500").replace("---", "\u2500\u2500\u2500");
+        }
+
+        private Data.Node node(P p, int depth, Run run) {
+            run.guard().check();
+            if (depth > DEPTH) throw new RecipeFailure("the tree is too deep");
+            List<Data.Node> kids = new ArrayList<>();
+            for (P k : p.kids) kids.add(node(k, depth + 1, run));
+            return new Data.Node(p.name, "", kids);
+        }
+    }
+
+    /**
      * A JSON array of objects to a tree. {@code label} is the key shown, {@code children} the key holding the nested
      * array, and {@code detail} the keys whose text values (or lists of text, such as lsblk's mountpoints) are joined, with
      * {@code separator}, after the label.
@@ -514,14 +709,64 @@ final class Steps {
         static DocumentStep parse(JsonNode b) {
             known(b, "format");
             String format = text(b, "format", null, true);
-            if (!format.equals("markdown")) throw new IllegalArgumentException("document: unknown format \"" + format + "\" (known: markdown)");
+            if (!format.equals("markdown") && !format.equals("diff")) throw new IllegalArgumentException("document: unknown format \"" + format + "\" (known: markdown, diff)");
             return new DocumentStep(format);
         }
 
         @Override public Data apply(Data in, Run run) {
             String text = need(in, Data.Text.class, "document").value();
             if (text.isBlank()) throw new RecipeFailure("there is nothing to show");
-            return new Data.Doc(format, Markdown.convert(text, run.guard()));
+            return new Data.Doc(format, format.equals("diff") ? diff(text, run) : Markdown.convert(text, run.guard()));
+        }
+
+        private static final Pattern DIFF_FILE = Pattern.compile("^diff --git a/.+ b/(.+)$");
+
+        /**
+         * The output of {@code git diff} as a document: a heading for each file with its added and removed line counts,
+         * and its lines as a "diff" code block, which the page colours. Fails unless the text starts with a file's diff.
+         */
+        private static tools.jackson.databind.node.ArrayNode diff(String text, Run run) {
+            if (text.length() > 512 * 1024) throw new RecipeFailure("the diff is too large");
+            tools.jackson.databind.node.ArrayNode out = MAPPER.createArrayNode();
+            String name = null;
+            StringBuilder body = new StringBuilder();
+            int added = 0, removed = 0, files = 0;
+            boolean inHunk = false;
+            for (String line : (text + "\ndiff --git a/ b/\n").split("\n", -1)) {
+                run.guard().check();
+                Matcher m = line.startsWith("diff --git ") ? DIFF_FILE.matcher(line) : null;
+                if (m != null && (m.find() || line.equals("diff --git a/ b/"))) {
+                    if (name != null) {
+                        if (++files > 500) throw new RecipeFailure("more than 500 files");
+                        addFile(out, name, added, removed, body.toString().stripTrailing());
+                    } else if (out.size() == 0 && body.length() > 0) {
+                        throw new RecipeFailure("the output does not start with a diff");
+                    }
+                    name = line.equals("diff --git a/ b/") ? null : m.group(1);
+                    body.setLength(0); added = 0; removed = 0; inHunk = false;
+                    continue;
+                }
+                if (name == null) { if (!line.isBlank()) throw new RecipeFailure("the output does not start with a diff"); continue; }
+                if (line.startsWith("@@")) inHunk = true;
+                else if (inHunk && line.startsWith("+")) added++;
+                else if (inHunk && line.startsWith("-")) removed++;
+                body.append(line).append('\n');
+            }
+            if (out.size() == 0) throw new RecipeFailure("no file in the diff");
+            return out;
+        }
+
+        private static void addFile(tools.jackson.databind.node.ArrayNode out, String name, int added, int removed, String body) {
+            var h = out.addObject();
+            h.put("t", "h");
+            h.put("level", 3);
+            var c = h.putArray("c");
+            c.addObject().put("t", "text").put("s", name);
+            c.addObject().put("t", "text").put("s", "   +" + added + " \u2212" + removed);
+            var code = out.addObject();
+            code.put("t", "code");
+            code.put("lang", "diff");
+            code.put("text", body);
         }
     }
 

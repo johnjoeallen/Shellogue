@@ -1,0 +1,14 @@
+{
+  "id": "journalctl",
+  "title": "Journal (times in UTC)",
+  "match": {
+    "command": "^journalctl(?=.*\\s(?:-o\\s*json|--output[= ]json)(?:\\s|$))",
+    "firstLine": "^\\s*\\{"
+  },
+  "steps": [
+    { "jsonlines": true },
+    { "rows": { "columns": { "Time": "__REALTIME_TIMESTAMP", "Priority": "PRIORITY", "Unit": "_SYSTEMD_UNIT", "Identifier": "SYSLOG_IDENTIFIER", "Message": "MESSAGE" } } },
+    { "convert": { "Time": "microseconds", "Priority": "int" } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}
