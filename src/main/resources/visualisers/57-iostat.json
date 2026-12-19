@@ -1,0 +1,13 @@
+{
+  "id": "iostat",
+  "title": "Disk activity",
+  "match": {
+    "command": "^iostat(?=.*\\s-[a-zA-Z]*x)(?!.*\\s-[a-zA-Z]*[ctyhHNjgGTpP]|.*\\s--)(\\s|$)",
+    "firstLine": "^Linux\\s"
+  },
+  "steps": [
+    { "table": { "skip": 3, "expectHeader": "^Device\\s" } },
+    { "convert": { "*": { "as": "number", "except": ["Device"] } } }
+  ],
+  "view": { "type": "bars", "label": "Device", "value": "%util", "max": 100, "colour": "threshold", "tooltip": "Device" }
+}

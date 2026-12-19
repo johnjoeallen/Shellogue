@@ -1,0 +1,13 @@
+{
+  "id": "docker-stats",
+  "title": "Container resources",
+  "match": {
+    "command": "^docker\\s+(?:container\\s+)?stats(?=.*\\s--no-stream)(?!.*\\s--format\\b)(\\s|$)",
+    "firstLine": "^CONTAINER ID\\s+NAME\\s+CPU %\\s+MEM USAGE / LIMIT\\s+MEM %"
+  },
+  "steps": [
+    { "table": { "delimiter": "columns" } },
+    { "convert": { "CPU %": "percent", "MEM %": "percent", "PIDS": "int" } }
+  ],
+  "view": { "type": "bars", "label": "NAME", "value": "CPU %", "colour": "threshold", "max": 100, "tooltip": "MEM USAGE / LIMIT" }
+}

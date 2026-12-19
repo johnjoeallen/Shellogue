@@ -3,7 +3,7 @@
 A **recipe** tells Shellogue how to turn one command's output into something it can draw: a table, capacity bars, a
 ring, or a tree. Recipes are small JSON files, not code. Adding a command means adding a file; nothing is compiled.
 
-The built-in recipes live in `src/main/resources/visualisers/` (`df`, `free`, `du`, `lsblk`, `ps`, `ip`, and `markdown`, `json-file`, `csv-file` and `tsv-file` for files read with `cat`, `bat` or `head`). Read those first:
+The built-in recipes live in `src/main/resources/visualisers/` (`df`, `df -i`, `free`, `uptime`, `swapon`, `du`, `lsblk`, `findmnt`, `ps`, `top`, `ss`, `pstree`, `ls`, `ip`, `vmstat`, `lsof`, `who`, `w`, `crontab`, `git log`, `iostat`, `git diff`, `systemctl`, `journalctl`, `docker` and `ping`, and `markdown`, `json-file`, `csv-file` and `tsv-file` for files read with `cat`, `bat` or `head`). Read those first:
 they are short.
 
 ## How it runs
@@ -62,24 +62,27 @@ quietly do nothing.
 | --- | --- | --- | --- |
 | `json` | text | JSON | none (`true`) |
 | `path` | JSON | JSON | the dotted path as text: `"blockdevices"`, `"a.b"`. Fails if it is not there. |
-| `table` | text | table | `columns` (names; otherwise the header line's own words), `expectHeader` (regex the header must match), `header` (false if there is no header line, then `columns` is required), `leadingLabel` (put each row's first field in a column of this name), `ragged` (rows may have fewer fields; the rest are empty), `delimiter` (`"\t"` splits on tabs, so the last column keeps its spaces exactly; default is whitespace), `maxRows` (default 5000, at most 100000) |
+| `table` | text | table | `columns` (names; otherwise the header line's own words), `expectHeader` (regex the header must match), `header` (false if there is no header line, then `columns` is required), `leadingLabel` (put each row's first field in a column of this name), `ragged` (rows may have fewer fields; the rest are empty), `delimiter` (`"\t"` splits on tabs, so the last column keeps its spaces exactly; `"columns"` reads fixed-width output such as `docker ps`, cutting each row where the header's names start, with names of more than one word, and an empty cell is empty; default is whitespace), `maxRows` (default 5000, at most 100000), `skip` (lines to ignore before the header, 0 to 10: vmstat's first line only groups the columns) |
 | `rows` | JSON list of objects | table | `columns`: a map of column name to dotted path inside each element. A number picks from a list: `"addr_info.0.local"`. A missing value is left empty; an entry with none of the columns fails. |
 | `filter` | table | table | `column`, `matches` (regex). Keeps matching rows; fails if none match. |
 | `unpivot` | table | table | `nameColumn`, `valueColumn`, `drop`: turns each remaining column of each row into a (name, value) row. A missing value fails. |
 | `convert` | table | table | A map of column to type (below). |
-| `pathtree` | table | tree | `path` and `size` (column names; size must be numeric, so `convert` it first), `maxNodes` (default 2000: with more paths than that the largest are kept, down to 16 levels, and the rest of each directory is one "N smaller items" row with their total). A row whose path lies inside another row's path becomes its child, in any order; a path whose directory is not listed starts its own tree. Children are largest first and carry a `share` (its size as a fraction of the largest path in the output, which is 100%; the detail shows it as a percentage), drawn as a bar behind the row, coloured on a straight scale from green (smallest) through yellow (half of the largest) to red (the largest). A last `total` row (`du -c`) is dropped. Fails on an empty path or one listed twice. |
+| `pathtree` | table | tree | `path` and `size` (column names; size must be numeric, so `convert` it first), `maxNodes` (default 2000: with more paths than that the largest are kept, down to 16 levels, and the rest of each directory is one "N smaller items" row with their total). A row whose path lies inside another row's path becomes its child, in any order; a path whose directory is not listed starts its own tree. Children are largest first and carry a `share` (its size as a fraction of the largest path in the output, which is 100%; the page shows it as a percentage in a column of its own, next to the size in `detail`), drawn as a bar behind the row, coloured on a straight scale from green (smallest) through yellow (half of the largest) to red (the largest). A last `total` row (`du -c`) is dropped. Fails on an empty path or one listed twice. |
+| `extract` | text | table | `pattern` (a regular expression) and `columns` (one name for each group in it). Every line the pattern finds gives a row; other lines (legends, notes, comments) are skipped. Fails if none match. For output that is not a plain table: `uptime`'s sentence, `systemctl`'s bullet before failed units, `git diff --stat`'s bar, `ping`'s replies. |
+| `jsonlines` | text | JSON | none (`true`). One JSON object a line (`journalctl -o json`) to a list of them. Fails on a line that is not an object. |
+| `pstree` | text | tree | none (`true`). Reads the drawn output of `pstree`: names joined by `─`, with `─┬─` opening a branch and `├─` or `└─` lines below it in the same column. The plain-character form (`-+-`, `|-`, `` `- ``, `---`) is read the same way. Anything else (`-a`, a branch that does not line up) fails. |
 | `tree` | JSON list of objects | tree | `label` (key shown), `children` (key holding the nested list, default `children`), `detail` (keys joined after the label; text, or lists of text), `separator` |
 
-| `document` | text | document | `format` (required): `"markdown"`. Parses CommonMark with GitHub tables, strikethrough and task lists into plain data (below). Fails on blank text, on more than 256 KiB, or on too many nodes or levels. |
+| `document` | text | document | `format` (required): `"markdown"` or `"diff"` (the output of `git diff`: a heading for each file with its added and removed lines, and its lines as a coloured code block; it fails unless the text starts with a file's diff). Parses CommonMark with GitHub tables, strikethrough and task lists into plain data (below). Fails on blank text, on more than 256 KiB, or on too many nodes or levels. |
 | `csv` | text | table | `delimiter` (a comma, `;`, a tab `"\t"` or `\|`; default comma), `header` (default true: the first line names the columns, otherwise "Column 1", "Column 2"), `numbers` (default true: a column whose every value is a plain number becomes numbers). RFC 4180 quoting. Fails unless every row has as many fields as the header, with at most 5000 rows and 100 columns. |
 | `outline` | JSON of any shape | tree | none (`true`). An object's keys and an array's positions (`[0]`, `[1]`) are the labels; a plain value is the detail, and a container shows `{n}` or `[n]`. A single value or an empty container fails. |
 
 A `table` step puts every field after the last named column into the last column, so a mount point with a space in it
 stays whole. Any step can carry `"when": {"var": "human", "is": true}` to run only when a declared variable has that value.
 
-**`convert` types:** `size` (`64G`, `1.5Gi`, `512`, `0B` to bytes), `percent` (`45%` to `45`), `int`, `number`. Use the
+**`convert` types:** `kibibytes` (top's memory columns: a bare number is KiB and a letter `k`, `m`, `g`, `t` or `p` says the unit; the result is bytes), `microseconds` (microseconds since 1970, as `journalctl` gives them, to text such as `2024-12-18 10:19:05` in UTC), `size` (`64G`, `1.5Gi`, `512`, `0B` to bytes), `percent` (`45%` or `0.07%` to a number), `int`, `number`. Use the
 object form to scale or label: `{"as": "int", "times": 1024, "unit": "bytes"}`. `times` is a number or a declared
-variable (`"$unit"`). Converted columns become numbers, so they sort and chart.
+variable (`"$unit"`). Converted columns become numbers, so they sort and chart. The name `"*"` stands for every column not named (`{"*": "int"}` turns the whole table into numbers); give it the object form with `"except": ["Device"]` to leave some columns as they are.
 
 ## Variables
 
@@ -99,7 +102,8 @@ Within one bundle of short flags (`-bm`), the first rule that matches wins, not 
 
 | `type` | Draws | Options |
 | --- | --- | --- |
-| `bars` | One bar per row | `label` and `value` (column names; value must be numeric), `max` (default 100 for percentages, otherwise the largest value), `colour` (`threshold` turns amber, then red, as it fills; default blue), `tooltip` (a column shown on hover) |
+| `bars` | One bar per row | `label` and `value` (column names; value must be numeric), `max` (default 100 for percentages, otherwise the largest value), `colour` (`threshold` turns amber, then red, as it fills; `scale` runs green, yellow, red from nothing to the largest; default blue), `tooltip` (a column shown on hover) |
+| `lines` | A line for each of several columns over the rows | `series`: one to six numeric columns, and `unit` (a short label, default `%`, for the axis: `ms` for ping). The axis ends at a round number that holds the values. One row is shown as the table. |
 | `donut` | A ring of used against total | `label` and `value` (columns), `total`, `used`, `remaining` (the row labels to take the figures from) |
 | `table` | A sortable table | `sortable`, and optionally `label` and `value`, which enable the Chart button (a bar chart of the largest values) |
 | `tree` | A tree whose branches open and close | none. Click an arrow or its row (or use Enter and Space on the arrow); Expand all and Collapse all are above it. A tree of up to 60 nodes opens fully, a larger one opens two levels. |

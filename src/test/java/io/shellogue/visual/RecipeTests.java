@@ -61,7 +61,8 @@ class RecipeTests {
     @Test
     void dfWithAColumnItCannotReadIsLeftAsText() {
         assertThat(run("df -h", DF.replace("  10% ", "   -  "))).as("a '-' is not a percentage: nothing is invented").isNull();
-        assertThat(run("df -i", "Filesystem      Inodes IUsed   IFree IUse% Mounted on\noverlay        1000000 50000  950000    5% /\n")).as("inodes are not sizes").isNull();
+        assertThat(run("df -h", "Filesystem      Inodes IUsed   IFree IUse% Mounted on\noverlay        1000000 50000  950000    5% /\n")).as("inode counts are not sizes: the capacity recipe does not take them").isNull();
+        assertThat(run("df -T", "Filesystem Type 1K-blocks Used Available Use% Mounted on\n/dev/sda1 ext4 100 50 50 50% /\n")).isNull();
         assertThat(run("df -h | grep nvme", "/dev/nvme0n1p7  1.5T  131G  1.3T  10% /data\n")).as("no header: not the table df prints").isNull();
         assertThat(run("df -h", "df: /nonexistent: No such file or directory\n")).isNull();
         assertThat(run("df -h", DF.replace("795M", "lots"))).isNull();
@@ -131,7 +132,7 @@ class RecipeTests {
         JsonNode root = ds.get("roots").get(0);
         assertThat(ds.get("roots").size()).isEqualTo(1);
         assertThat(root.get("label").asString()).isEqualTo(".");
-        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB · 100%");
+        assertThat(root.get("detail").asString()).isEqualTo("2.1 MiB");
         assertThat(root.get("share").asDouble()).isEqualTo(1.0);
         JsonNode src = root.get("children").get(0);
         assertThat(src.get("label").asString()).isEqualTo("src");
@@ -142,9 +143,9 @@ class RecipeTests {
 
     @Test
     void duWithoutHReadsKibibyteBlocksAndMFlagMebibytes() {
-        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB · 100%");
-        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB · 100%");
-        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B · 100%");
+        assertThat(run("du -s *", "8\ta\n4\tb\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 KiB");
+        assertThat(run("du -sm *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8.0 MiB");
+        assertThat(run("du -sb *", "8\ta\n").get("roots").get(0).get("detail").asString()).isEqualTo("8 B");
     }
 
     @Test
@@ -302,6 +303,324 @@ class RecipeTests {
         assertThat(run("ip -j addr", "[1,2,3]")).isNull();
     }
 
+    // ---------------------------------------------------------------- more commands, one at a time
+
+    @Test
+    void dfInodesBecomesBarsAndSkipsFilesystemsWithNoInodes() {
+        JsonNode ds = run("df -i", "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sda1 1000 250 750 25% /\n/dev/sda2 0 0 0 - /boot/efi\ntmpfs 500 5 495 1% /run\n");
+        assertThat(ds).isNotNull();
+        assertThat(ds.get("adapter").asString()).isEqualTo("df-inodes");
+        assertThat(ds.get("rows")).extracting(r -> r.get("Mounted").asString()).containsExactly("/", "/run");
+        assertThat(ds.get("rows").get(0).get("IUsed").asInt()).isEqualTo(250);
+        assertThat(run("df -ih", "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sda1 1.0K 250 750 25% /\n")).as("human inode counts").isNull();
+        assertThat(run("df -h", DF).get("adapter").asString()).as("the capacity recipe is unaffected").isEqualTo("df");
+    }
+
+    @Test
+    void findmntJsonBecomesATreeOfMounts() {
+        JsonNode ds = run("findmnt -J", "{\"filesystems\":[{\"target\":\"/\",\"source\":\"/dev/sda1\",\"fstype\":\"ext4\",\"options\":\"rw\",\"children\":[{\"target\":\"/boot\",\"source\":\"/dev/sda2\",\"fstype\":\"vfat\",\"options\":\"rw\"}]}]}");
+        assertThat(ds.get("kind").asString()).isEqualTo("tree");
+        assertThat(ds.get("roots").get(0).get("detail").asString()).isEqualTo("/dev/sda1 · ext4");
+        assertThat(ds.get("roots").get(0).get("children").get(0).get("label").asString()).isEqualTo("/boot");
+        assertThat(run("findmnt", "TARGET SOURCE FSTYPE OPTIONS\n/ /dev/sda1 ext4 rw\n")).as("the plain table is not JSON").isNull();
+    }
+
+    @Test
+    void lsofWhoAndWBecomeTables() {
+        JsonNode l = run("lsof -i -n -P", "COMMAND  PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nsshd 812 root 3u IPv4 1234 0t0 TCP *:22 (LISTEN)\n");
+        assertThat(l.get("adapter").asString()).isEqualTo("lsof");
+        assertThat(l.get("rows").get(0).get("PID").asInt()).isEqualTo(812);
+        assertThat(l.get("rows").get(0).get("NAME").asString()).isEqualTo("*:22 (LISTEN)");
+        assertThat(run("lsof -i -F", "p812\n")).isNull();
+        assertThat(run("lsof", "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n")).as("every open file, not the network ones").isNull();
+
+        JsonNode who = run("who", "jallen   tty2         2026-12-15 07:34 (:0)\njallen   pts/1        2026-12-15 08:01\n");
+        assertThat(who.get("rows").get(0).get("From").asString()).isEqualTo("(:0)");
+        assertThat(who.get("rows").get(1).get("From").isNull()).isTrue();
+        assertThat(run("who -b", " system boot  2026-12-15 07:30\n")).isNull();
+
+        JsonNode w = run("w", " 23:31:00 up 11 days,  7:39,  2 users,  load average: 0.87, 0.52, 0.31\nUSER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU  WHAT\njallen   tty2     -                Tue07   11days  0.01s  0.01s /usr/libexec/gnome-session-binary --session=ubuntu\n");
+        assertThat(w.get("rows").get(0).get("WHAT").asString()).isEqualTo("/usr/libexec/gnome-session-binary --session=ubuntu");
+        assertThat(run("w -h", "jallen tty2 - Tue07 1 0 0 bash\n")).isNull();
+    }
+
+    @Test
+    void swaponShowAndGitLogOnelineBecomeTables() {
+        JsonNode swap = run("swapon --show", "NAME      TYPE      SIZE   USED PRIO\n/dev/sda2 partition   2G 512.5M   -2\n/swapfile file        4G     0B   -3\n");
+        assertThat(swap.get("adapter").asString()).isEqualTo("swapon");
+        assertThat(swap.get("rows").get(0).get("SIZE").asLong()).isEqualTo(2L * 1024 * 1024 * 1024);
+        assertThat(swap.get("rows").get(0).get("USED").asLong()).isEqualTo(Math.round(512.5 * 1024 * 1024));
+        assertThat(swap.get("rows").get(1).get("PRIO").asInt()).isEqualTo(-3);
+        assertThat(run("swapon --show --bytes", "NAME TYPE SIZE USED PRIO\n/s file 4096 0 -2\n")).as("plain numbers are not the human sizes read here").isNull();
+        assertThat(run("swapon", "NAME TYPE SIZE USED PRIO\n/s file 4G 0B -2\n")).as("without --show the output is another format").isNull();
+
+        JsonNode log = run("git log --oneline -n 3", "a1b2c3d (HEAD -> main, origin/main) Fix the thing: it broke\n0f9e8d7 Add   spaced   subject\n");
+        assertThat(log.get("rows").get(0).get("Commit").asString()).isEqualTo("a1b2c3d");
+        assertThat(log.get("rows").get(0).get("Subject").asString()).isEqualTo("(HEAD -> main, origin/main) Fix the thing: it broke");
+        assertThat(run("git log --oneline --graph", "* a1b2c3d x\n")).isNull();
+        assertThat(run("git log", "commit a1b2c3d4e5f6\nAuthor: x\n")).as("the long form").isNull();
+    }
+
+    private static final String IOSTAT_DEVICES = "Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz  aqu-sz  %util\n"
+            + "nvme0n1          5.00    120.50     0.00   0.00    0.20    24.10    1.20     30.00     2.00  62.50    1.10    25.00    0.01   1.60\n"
+            + "sda              0.10      2.00     0.00   0.00    0.50    20.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00  97.30\n";
+
+    @Test
+    void iostatExtendedBecomesBarsOfUtilisationWithAndWithoutTheCpuSummary() {
+        String head = "Linux 6.1.0 (host) \t12/18/2024 \t_x86_64_\t(8 CPU)\n\n";
+        JsonNode full = run("iostat -x", head + "avg-cpu:  %user   %nice %system %iowait  %steal   %idle\n           3.10    0.00    1.20    0.10    0.00   95.60\n\n" + IOSTAT_DEVICES);
+        assertThat(full.get("adapter").asString()).isEqualTo("iostat");
+        assertThat(full.get("rows")).extracting(r -> r.get("Device").asString()).containsExactly("nvme0n1", "sda");
+        assertThat(full.get("rows").get(0).get("rkB/s").asDouble()).isEqualTo(120.5);
+        assertThat(full.get("rows").get(1).get("%util").asDouble()).isEqualTo(97.3);
+        assertThat(full.get("view").get("type").asString()).isEqualTo("bars");
+        JsonNode devices = run("iostat -dx", head + IOSTAT_DEVICES);
+        assertThat(devices.get("adapter").asString()).isEqualTo("iostat-devices");
+        assertThat(devices.get("rows").size()).isEqualTo(2);
+        assertThat(run("iostat", head + "Device tps kB_read/s\nsda 1.0 2.0\n")).as("without -x there is no utilisation to draw").isNull();
+        assertThat(run("iostat -x 1 2", head + "avg-cpu: %user\n 1.0\n\n" + IOSTAT_DEVICES + "\n" + IOSTAT_DEVICES)).as("repeated reports").isNull();
+    }
+
+    // ---------------------------------------------------------------- the extract step: uptime, crontab, git diff --stat, systemctl
+
+    @Test
+    void uptimeBecomesBarsOfLoadAverage() {
+        JsonNode ds = run("uptime", " 23:31:00 up 11 days,  7:39,  2 users,  load average: 0.87, 0.52, 0.31\n");
+        assertThat(ds.get("adapter").asString()).isEqualTo("load");
+        assertThat(ds.get("rows")).extracting(r -> r.get("Period").asString()).containsExactly("1 minute", "5 minutes", "15 minutes");
+        assertThat(ds.get("rows").get(0).get("Load").asDouble()).isEqualTo(0.87);
+        assertThat(run("uptime", " 10:00:00 up 1 min,  1 user,  load average: 0,87, 0,52, 0,31\n")).as("a decimal comma is ambiguous: nothing is guessed").isNull();
+        assertThat(run("uptime -p", "up 11 days, 7 hours, 39 minutes\n")).isNull();
+    }
+
+    @Test
+    void crontabListBecomesATableOfScheduleAndCommand() {
+        JsonNode c = run("crontab -l", "# Edit this file\nSHELL=/bin/bash\nMAILTO=\"a b c d e f\"\n# m h  dom mon dow   command\n*/5 * * * * /usr/bin/backup --fast\n@reboot /usr/local/bin/start\n0 3 * * 1 echo \"weekly\"\n");
+        assertThat(c.get("rows")).extracting(r -> r.get("Schedule").asString()).containsExactly("*/5 * * * *", "@reboot", "0 3 * * 1");
+        assertThat(c.get("rows")).extracting(r -> r.get("Command").asString()).containsExactly("/usr/bin/backup --fast", "/usr/local/bin/start", "echo \"weekly\"");
+        assertThat(run("crontab -l", "# only comments\n")).isNull();
+        assertThat(run("crontab -e", "*/5 * * * * x\n")).isNull();
+    }
+
+    @Test
+    void gitDiffStatBecomesBarsOfChangedLines() {
+        JsonNode d = run("git diff --stat", " src/main/Steps.java        | 120 ++++++++++++++++---\n README.md | 4 ++--\n image.png | Bin 0 -> 1234 bytes\n .../deep/path/File.java |   3 +++\n 4 files changed, 100 insertions(+), 27 deletions(-)\n");
+        assertThat(d.get("adapter").asString()).isEqualTo("git-diff-stat");
+        assertThat(d.get("rows")).extracting(r -> r.get("File").asString()).containsExactly("src/main/Steps.java", "README.md", ".../deep/path/File.java");
+        assertThat(d.get("rows").get(0).get("Changes").asInt()).isEqualTo(120);
+        assertThat(run("git diff", "diff --git a/x b/x\n--- a/x\n+++ b/x\n").get("adapter").asString()).as("the patch itself is the document recipe's").isEqualTo("git-diff");
+        assertThat(run("git diff --numstat", "3\t1\tx\n")).isNull();
+    }
+
+    @Test
+    void systemctlListUnitsBecomesATableWithOrWithoutTheFailedBullet() {
+        String out = "  UNIT                 LOAD   ACTIVE SUB     DESCRIPTION\n"
+                + "  cron.service         loaded active running Regular background program processing daemon\n"
+                + "\u25cf apt-daily.service    loaded failed failed  Daily apt download activities\n"
+                + "  basic.target         loaded active active  Basic System\n\n"
+                + "LOAD   = Reflects whether the unit definition was properly loaded.\nACTIVE = The high-level unit activation state.\n3 loaded units listed.\n";
+        JsonNode ds = run("systemctl list-units", out);
+        assertThat(ds.get("adapter").asString()).isEqualTo("systemctl");
+        assertThat(ds.get("rows")).extracting(r -> r.get("Unit").asString()).containsExactly("cron.service", "apt-daily.service", "basic.target");
+        assertThat(ds.get("rows").get(1).get("Active").asString()).isEqualTo("failed");
+        assertThat(ds.get("rows").get(0).get("Description").asString()).startsWith("Regular background");
+        assertThat(run("systemctl --failed", "  apt-daily.service loaded failed failed Daily apt\n")).isNotNull();
+        assertThat(run("systemctl list-unit-files", "UNIT FILE STATE PRESET\ncron.service enabled enabled\n")).isNull();
+        assertThat(run("systemctl status cron", "\u25cf cron.service - Regular background\n   Loaded: loaded\n")).isNull();
+    }
+
+    @Test
+    void journalctlJsonBecomesATableWithReadableTimes() {
+        String out = "{\"__REALTIME_TIMESTAMP\":\"1734517145678901\",\"PRIORITY\":\"6\",\"_SYSTEMD_UNIT\":\"cron.service\",\"SYSLOG_IDENTIFIER\":\"CRON\",\"MESSAGE\":\"job started\"}\n"
+                + "{\"__REALTIME_TIMESTAMP\":\"1734517146000000\",\"PRIORITY\":\"3\",\"SYSLOG_IDENTIFIER\":\"kernel\",\"MESSAGE\":[104,105]}\n";
+        JsonNode ds = run("journalctl -o json -n 2", out);
+        assertThat(ds.get("adapter").asString()).isEqualTo("journalctl");
+        assertThat(ds.get("rows").get(0).get("Time").asString()).isEqualTo("2024-12-18 10:19:05");
+        assertThat(ds.get("columns").get(0).get("type").asString()).isEqualTo("string");
+        assertThat(ds.get("rows").get(0).get("Priority").asInt()).isEqualTo(6);
+        assertThat(ds.get("rows").get(1).get("Unit").isNull()).as("an entry without a unit").isTrue();
+        assertThat(ds.get("rows").get(1).get("Message").isNull()).as("a binary message is not shown as text").isTrue();
+        assertThat(run("journalctl --output=json -u cron", out)).isNotNull();
+        assertThat(run("journalctl -n 2", "Dec 18 10:19:05 host CRON[1]: job started\n")).isNull();
+        assertThat(run("journalctl -o json", "{\"x\":1}\nnot json\n")).isNull();
+    }
+
+    @Test
+    void dockerPsStatsAndImagesReadTheirAlignedColumns() {
+        JsonNode ps = run("docker ps", "CONTAINER ID   IMAGE      COMMAND       CREATED          STATUS          PORTS                  NAMES\n"
+                + "0f19ebd6f623   alpine:3   \"sleep 300\"   23 seconds ago   Up 23 seconds                          web one\n"
+                + "aa11bb22cc33   nginx      \"nginx -g 'daemon off;'\"   2 hours ago   Up 2 hours   0.0.0.0:80->80/tcp, :::80->80/tcp   proxy\n");
+        assertThat(ps.get("adapter").asString()).isEqualTo("docker-ps");
+        assertThat(ps.get("rows").get(0).get("COMMAND").asString()).isEqualTo("\"sleep 300\"");
+        assertThat(ps.get("rows").get(0).get("PORTS").isNull()).isTrue();
+        assertThat(ps.get("rows").get(0).get("NAMES").asString()).as("a name with a space stays whole").isEqualTo("web one");
+        assertThat(run("docker ps -q", "0f19ebd6f623\n")).isNull();
+        assertThat(run("docker ps --format json", "{\"ID\":\"x\"}\n")).isNull();
+
+        JsonNode stats = run("docker stats --no-stream", "CONTAINER ID   NAME                 CPU %     MEM USAGE / LIMIT   MEM %     NET I/O         BLOCK I/O   PIDS\n"
+                + "0f19ebd6f623   shellogue-viz-test   0.07%     352KiB / 123.2GiB   12.50%    4.34kB / 126B   0B / 0B     1\n");
+        assertThat(stats.get("adapter").asString()).isEqualTo("docker-stats");
+        assertThat(stats.get("rows").get(0).get("CPU %").asDouble()).isEqualTo(0.07);
+        assertThat(stats.get("rows").get(0).get("MEM %").asDouble()).isEqualTo(12.5);
+        assertThat(stats.get("rows").get(0).get("MEM USAGE / LIMIT").asString()).isEqualTo("352KiB / 123.2GiB");
+        assertThat(run("docker stats", "CONTAINER ID   NAME   CPU %   MEM USAGE / LIMIT   MEM %\n")).as("without --no-stream it never ends").isNull();
+
+        assertThat(run("docker images", "REPOSITORY   TAG       IMAGE ID       CREATED       SIZE\nalpine       3         d529dd0c6e55   3 weeks ago   8.42MB\n").get("rows").get(0).get("REPOSITORY").asString()).isEqualTo("alpine");
+        assertThat(run("docker images", "IMAGE         ID             DISK USAGE   CONTENT SIZE   EXTRA\nalpine:3      d529dd0c6e55       8.42MB             0B   U\n").get("rows").get(0).get("IMAGE").asString()).isEqualTo("alpine:3");
+    }
+
+    @Test
+    void anAlignedTableNeedsItsHeaderAndKeepsEveryColumn() {
+        assertThatThrownBy(() -> Recipe.parse("{\"id\":\"x\",\"title\":\"x\",\"match\":{\"command\":\"^x\"},\"steps\":[{\"table\":{\"delimiter\":\"columns\",\"header\":false,\"columns\":[\"a\"]}}],\"view\":{\"type\":\"table\"}}"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("header");
+    }
+
+    @Test
+    void gitDiffBecomesADocumentWithAHeadingAndColouredLinesPerFile() {
+        String diff = "diff --git a/src/A.java b/src/A.java\nindex 111..222 100644\n--- a/src/A.java\n+++ b/src/A.java\n@@ -1,3 +1,4 @@\n keep\n-old line\n+new line\n+another\n"
+                + "diff --git a/img.png b/img.png\nindex 333..444 100644\nBinary files a/img.png and b/img.png differ\n";
+        JsonNode ds = run("git diff HEAD~1", diff);
+        assertThat(ds.get("kind").asString()).isEqualTo("document");
+        JsonNode blocks = ds.get("blocks");
+        assertThat(blocks.size()).isEqualTo(4);
+        assertThat(blocks.get(0).get("t").asString()).isEqualTo("h");
+        assertThat(blocks.get(0).get("c").get(0).get("s").asString()).isEqualTo("src/A.java");
+        assertThat(blocks.get(0).get("c").get(1).get("s").asString()).contains("+2").contains("\u22121");
+        assertThat(blocks.get(1).get("lang").asString()).isEqualTo("diff");
+        assertThat(blocks.get(1).get("text").asString()).startsWith("index 111..222").contains("+new line").doesNotContain("diff --git");
+        assertThat(blocks.get(2).get("c").get(0).get("s").asString()).isEqualTo("img.png");
+        assertThat(blocks.get(3).get("text").asString()).contains("Binary files");
+        assertThat(run("git diff --stat", " a | 1 +\n").get("adapter").asString()).as("the stat form is the bar recipe's").isEqualTo("git-diff-stat");
+        assertThat(run("git diff", "warning: something\ndiff --git a/x b/x\n")).as("the output must begin with the diff").isNull();
+        assertThat(run("git diff --name-only", "x\n")).isNull();
+    }
+
+    @Test
+    void pingBecomesLinesOfRoundTripTimeInMilliseconds() {
+        String out = "PING example.com (93.184.216.34) 56(84) bytes of data.\n64 bytes from 93.184.216.34: icmp_seq=1 ttl=56 time=12.4 ms\n64 bytes from 93.184.216.34: icmp_seq=2 ttl=56 time=13 ms\n"
+                + "64 bytes from 93.184.216.34: icmp_seq=4 ttl=56 time=11.9 ms\n\n--- example.com ping statistics ---\n4 packets transmitted, 3 received, 25% packet loss, time 3004ms\n";
+        JsonNode ds = run("ping -c 4 example.com", out);
+        assertThat(ds.get("adapter").asString()).isEqualTo("ping");
+        assertThat(ds.get("view").get("unit").asString()).isEqualTo("ms");
+        assertThat(ds.get("rows")).extracting(r -> r.get("Sequence").asInt()).as("a lost reply leaves a gap in the sequence").containsExactly(1, 2, 4);
+        assertThat(ds.get("rows").get(0).get("Time").asDouble()).isEqualTo(12.4);
+        assertThat(ds.get("columns").get(1).get("unit").asString()).isEqualTo("ms");
+        assertThat(run("ping example.com", out)).as("without a count it never ends").isNull();
+        assertThat(run("ping -c 1 nowhere.invalid", "ping: nowhere.invalid: Name or service not known\n")).isNull();
+    }
+
+    @Test
+    void topSnapshotBecomesATableWithMixedMemoryUnitsRead() {
+        String out = "top - 23:50:17 up 11 days,  7:59,  2 users,  load average: 0.12, 0.51, 0.57\nTasks: 668 total,   1 running, 667 sleeping,   0 stopped,   0 zombie\n"
+                + "%Cpu(s):  0.0 us,  0.3 sy,  0.0 ni, 99.4 id,  0.3 wa,  0.0 hi,  0.0 si,  0.0 st \nMiB Mem : 126201.0 total,  12482.9 free,  15059.4 used,  99935.0 buff/cache     \n"
+                + "MiB Swap:  95367.0 total,  95365.2 free,      1.8 used. 111141.7 avail Mem \n\n"
+                + "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND\n"
+                + "   4242 jallen    20   0   37.9g   3.3g  21020 S  12.5   2.6   1:23.45 Web Content\n"
+                + "      1 root      20   0   25400  16748  10864 S   0.0   0.0   0:46.02 systemd\n"
+                + "      4 root       0 -20       0      0      0 I   0.0   0.0   0:00.00 kworker+\n";
+        JsonNode ds = run("top -b -n 1", out);
+        assertThat(ds.get("adapter").asString()).isEqualTo("top");
+        assertThat(ds.get("rows")).extracting(r -> r.get("COMMAND").asString()).containsExactly("Web Content", "systemd", "kworker+");
+        assertThat(ds.get("rows").get(0).get("VIRT").asDouble()).as("37.9g").isCloseTo(37.9 * 1024 * 1024 * 1024, org.assertj.core.data.Offset.offset(2.0));
+        assertThat(ds.get("rows").get(0).get("SHR").asLong()).as("a bare number is KiB").isEqualTo(21020L * 1024);
+        assertThat(ds.get("rows").get(1).get("RES").asLong()).isEqualTo(16748L * 1024);
+        assertThat(ds.get("rows").get(0).get("%CPU").asDouble()).isEqualTo(12.5);
+        assertThat(ds.get("rows").get(2).get("NI").asString()).isEqualTo("-20");
+        assertThat(run("top -bn1", out)).as("bundled flags").isNotNull();
+        assertThat(run("top -b", out)).as("it would not end").isNull();
+        assertThat(run("top -b -n 1 -1", out)).isNull();
+        assertThat(run("top -b -n 1 -e m", out)).as("another memory unit").isNull();
+    }
+
+    // ---------------------------------------------------------------- ls, ss, pstree, vmstat
+
+    @Test
+    void lsLongBecomesBarsOfFileSizesWithoutDirectories() {
+        String out = "total 28\n-rw-r--r-- 1 jallen jallen 12288 Dec 18 10:00 big file.bin\n-rw-r--r-- 1 jallen jallen   120 Dec 18 10:00 a.txt\n"
+                + "drwxr-xr-x 2 jallen jallen  4096 Dec 18 09:00 dir\nlrwxrwxrwx 1 jallen jallen     5 Dec 17  2023 link -> a.txt\n";
+        JsonNode ds = run("ls -lS", out);
+        assertThat(ds).isNotNull();
+        assertThat(ds.get("view").get("type").asString()).isEqualTo("bars");
+        assertThat(ds.get("view").get("colour").asString()).isEqualTo("scale");
+        assertThat(ds.get("rows")).extracting(r -> r.get("Name").asString()).containsExactly("big file.bin", "a.txt", "link -> a.txt");
+        assertThat(ds.get("rows").get(0).get("Size").asLong()).isEqualTo(12288);
+        assertThat(ds.get("columns").get(4).get("unit").asString()).isEqualTo("bytes");
+        assertThat(run("ls -lah", "-rw-r--r-- 1 u g 12K Dec 18 10:00 x\n").get("rows").get(0).get("Size").asLong()).isEqualTo(12288);
+    }
+
+    @Test
+    void lsLeavesAsTextWhatItWouldMisreadAsColumns() {
+        String out = "total 4\n-rw-r--r-- 1 u g 12 Dec 18 10:00 x\n";
+        assertThat(run("ls", out)).as("not the long form").isNull();
+        assertThat(run("ls -lg", out)).as("no owner column").isNull();
+        assertThat(run("ls -l --full-time", out)).isNull();
+        assertThat(run("ls -li", "total 4\n123 -rw-r--r-- 1 u g 12 Dec 18 10:00 x\n")).isNull();
+        assertThat(run("ls -l", "total 4\ndrwxr-xr-x 2 u g 4096 Dec 18 10:00 only-a-dir\n")).as("nothing to size").isNull();
+        assertThat(run("ls -l /dev/sda", "brw-rw---- 1 root disk 8, 0 Dec 18 10:00 /dev/sda\n")).as("major, minor instead of a size").isNull();
+    }
+
+    @Test
+    void ssWithAndWithoutTheNetidColumn() {
+        JsonNode a = run("ss -tnp", "State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n");
+        assertThat(a.get("adapter").asString()).isEqualTo("ss");
+        JsonNode b = run("ss -tuln", "Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\ntcp   LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nudp UNCONN 0 0 127.0.0.1:323 0.0.0.0:*\n");
+        assertThat(b.get("adapter").asString()).isEqualTo("ss-netid");
+        assertThat(b.get("rows").get(1).get("Netid").asString()).isEqualTo("udp");
+        assertThat(b.get("rows").get(1).get("Local").asString()).isEqualTo("127.0.0.1:323");
+    }
+
+    @Test
+    void pstreeBecomesATreeFromItsDrawing() {
+        JsonNode ds = run("pstree", "systemd─┬─cron\n        ├─sshd───sshd───bash───pstree\n        └─nginx─┬─nginx\n                └─nginx\n");
+        assertThat(ds).isNotNull();
+        assertThat(ds.get("kind").asString()).isEqualTo("tree");
+        JsonNode root = ds.get("roots").get(0);
+        assertThat(root.get("label").asString()).isEqualTo("systemd");
+        assertThat(root.get("children")).extracting(c -> c.get("label").asString()).containsExactly("cron", "sshd", "nginx");
+        assertThat(root.get("children").get(1).get("children").get(0).get("children").get(0).get("children").get(0).get("label").asString()).isEqualTo("pstree");
+        assertThat(root.get("children").get(2).get("children").size()).isEqualTo(2);
+        assertThat(run("pstree -p", "init(1)───bash(2)\n").get("roots").get(0).get("children").get(0).get("label").asString()).isEqualTo("bash(2)");
+    }
+
+    @Test
+    void pstreeInPlainCharactersReadsTheSame() {
+        JsonNode ds = run("pstree", "systemd-+-systemd-journal\n        |-sshd---sshd---bash---pstree\n        `-nginx-+-nginx\n                `-nginx\n");
+        assertThat(ds).isNotNull();
+        JsonNode root = ds.get("roots").get(0);
+        assertThat(root.get("children")).extracting(c -> c.get("label").asString()).containsExactly("systemd-journal", "sshd", "nginx");
+        assertThat(root.get("children").get(1).get("children").get(0).get("children").get(0).get("children").get(0).get("label").asString()).isEqualTo("pstree");
+        assertThat(root.get("children").get(2).get("children").size()).isEqualTo(2);
+    }
+
+    @Test
+    void pstreeThatIsNotItsDrawingIsLeftAsText() {
+        assertThat(run("pstree -a", "systemd\n  |-cron\n")).isNull();
+        assertThat(run("pstree", "systemd─┬─cron\n          └─sshd\n")).as("a branch that does not line up").isNull();
+        assertThat(run("pstree", "bash\n")).as("one process is not a tree").isNull();
+    }
+
+    private static final String VMSTAT = """
+            procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----
+             r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st
+             1  0      0 3209020 123456 2345678    0    0     5    10  100  200  3  1 96  0  0
+             0  0      0 3209000 123456 2345678    0    0     0     0   90  150  1  1 98  0  0
+            """;
+
+    @Test
+    void vmstatBecomesLinesOfCpuTimeOverItsSamples() {
+        JsonNode ds = run("vmstat 1 2", VMSTAT);
+        assertThat(ds).isNotNull();
+        assertThat(ds.get("view").get("type").asString()).isEqualTo("lines");
+        assertThat(ds.get("view").get("series")).extracting(JsonNode::asString).containsExactly("us", "sy", "wa", "st");
+        assertThat(ds.get("defaultView").asString()).isEqualTo("chart");
+        assertThat(ds.get("rows").size()).isEqualTo(2);
+        assertThat(ds.get("rows").get(0).get("us").asInt()).isEqualTo(3);
+        assertThat(ds.get("rows").get(0).get("free").asLong()).isEqualTo(3209020L);
+        assertThat(run("vmstat -a", VMSTAT.replace("buff  cache", "inact active"))).as("other memory columns still read").isNotNull();
+        assertThat(run("vmstat -s", "      2048 K total memory\n")).isNull();
+        assertThat(run("vmstat -t 1 2", VMSTAT)).as("timestamp column").isNull();
+    }
+
     // ---------------------------------------------------------------- the worked example in docs/visualisation-recipes.md
 
     @Test
@@ -440,7 +759,7 @@ class RecipeTests {
         java.nio.file.Files.writeString(dir.resolve("a-uptime.json"), "{\"id\":\"uptime\",\"match\":{\"command\":\"^uptime\"},\"steps\":[{\"table\":{\"columns\":[\"Time\",\"Up\"],\"header\":false}}],\"view\":{\"type\":\"table\"}}");
         java.nio.file.Files.writeString(dir.resolve("df.json"), "{\"id\":\"df\",\"match\":{\"command\":\"^df\"},\"steps\":[{\"table\":{\"columns\":[\"X\"],\"header\":false}}],\"view\":{\"type\":\"table\"}}");
         var registry = new RecipeRegistry(dir.toString());
-        assertThat(registry.ids()).containsExactly("uptime", "df", "free", "du", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
+        assertThat(registry.ids()).containsExactly(withUptimeFirst(SHIPPED));
         var v = new Visualiser(registry);
         assertThat(v.visualise("df -h", "hello\n").get("columns").get(0).get("name").asString()).as("the site df replaced the shipped one").isEqualTo("X");
 
@@ -448,8 +767,18 @@ class RecipeTests {
         assertThatThrownBy(() -> new RecipeRegistry(dir.toString())).isInstanceOf(IllegalStateException.class).hasMessageContaining("zz-broken.json").hasMessageContaining("missing");
     }
 
+    /** The built-in recipes in the order they are tried (by file name): the one list to change when a recipe is added. */
+    private static final String[] SHIPPED = { "df", "df-inodes", "free", "load", "swapon", "du", "lsblk", "findmnt", "ps", "top", "ss", "ss-netid", "pstree", "ls", "ip", "vmstat", "lsof", "who", "w", "crontab", "git-log", "iostat", "iostat-devices", "git-diff-stat", "markdown", "systemctl", "journalctl", "docker-ps", "docker-stats", "docker-images", "git-diff", "ping", "json-file", "csv-file", "tsv-file" };
+
+    private static String[] withUptimeFirst(String[] ids) {
+        String[] out = new String[ids.length + 1];
+        out[0] = "uptime"; // the site directory in that test adds one called uptime, which sorts first
+        System.arraycopy(ids, 0, out, 1, ids.length);
+        return out;
+    }
+
     @Test
     void theShippedRecipesAreTheOnesWeDocument() {
-        assertThat(new RecipeRegistry("").ids()).containsExactly("df", "free", "du", "lsblk", "ps", "ip", "markdown", "json-file", "csv-file", "tsv-file");
+        assertThat(new RecipeRegistry("").ids()).containsExactly(SHIPPED);
     }
 }

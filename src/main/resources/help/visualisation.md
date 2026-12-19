@@ -8,6 +8,28 @@
 | --- | --- |
 | `df` | a bar for each filesystem, coloured as it fills, with the exact figures one click away |
 | `free` | memory as a ring |
+| `du` | a tree of paths, largest first, each with a bar and a percentage of the largest, coloured green to red |
+| `ls -l` | a bar for each file, coloured green to red by size (directories are left out) |
+| `ss` | a sortable table of sockets |
+| `pstree` | the process tree, which you can fold |
+| `vmstat` | CPU time over the samples as lines, with the full table under Table |
+| `top -b -n 1` | a sortable table of every process, from one snapshot |
+| `df -i` | a bar for each filesystem's inode use |
+| `uptime` | the load average as three bars |
+| `swapon --show` | a sortable table of swap areas |
+| `findmnt -J` | the mounts as a tree |
+| `lsof -i` | a sortable table of open network files |
+| `who`, `w` | tables of logged-in sessions |
+| `crontab -l` | a table of schedule and command |
+| `git log --oneline` | a table of commits |
+| `git diff --stat` | a bar of changed lines for each file |
+| `git diff` | a heading for each file, with its added and removed lines coloured |
+| `iostat -x` | a bar of utilisation for each disk |
+| `systemctl` | a sortable table of units |
+| `journalctl -o json` | a sortable table of journal entries |
+| `docker ps`, `docker images` | sortable tables |
+| `docker stats --no-stream` | a bar of CPU use for each container |
+| `ping -c N` | a line of the round-trip time |
 | `lsblk -J` | the block devices as a tree |
 | `ps` | a sortable table, which the Chart button turns into bars of memory use |
 | `ip -j` | a sortable table of the interfaces and their addresses |

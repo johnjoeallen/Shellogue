@@ -1,0 +1,13 @@
+{
+  "id": "swapon",
+  "title": "Swap",
+  "match": {
+    "command": "^swapon(?=.*\\s--show)(?!.*\\s(?:--bytes|--raw|--noheadings|--output|-o|-b)\\b)(\\s|$)",
+    "firstLine": "^NAME\\s+TYPE\\s+SIZE\\s+USED\\s+PRIO\\s*$"
+  },
+  "steps": [
+    { "table": { "ragged": true } },
+    { "convert": { "SIZE": "size", "USED": "size", "PRIO": "number" } }
+  ],
+  "view": { "type": "table", "label": "NAME", "value": "USED", "sortable": true }
+}

@@ -30,8 +30,9 @@ function expandableRow(ds, r, label, cells) {
 }
 
 /**
- * Bars from the view spec: {label, value, max, colour: 'threshold' | 'blue', tooltip}. The bar is the value as a share of
- * max (100 for percentages, else the largest value); 'threshold' turns amber then red as it fills.
+ * Bars from the view spec: {label, value, max, colour: 'threshold' | 'scale' | 'blue', tooltip}. The bar is the value as a
+ * share of max (100 for percentages, else the largest value); 'threshold' turns amber then red as it fills, and 'scale'
+ * runs green, yellow, red from nothing to max (as the du tree does).
  */
 export function renderBars(ds) {
   const v = ds.view;
@@ -41,7 +42,7 @@ export function renderBars(ds) {
     const share = Math.max(0, Math.min(100, (r[v.value] / max) * 100));
     return expandableRow(ds, r, String(r[v.label]), [
       h('span', { class: 'bar-label', text: String(r[v.label]), title: v.tooltip ? String(r[v.tooltip]) : undefined }),
-      h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${share}%`, background: v.colour === 'threshold' ? colour(share) : 'var(--blue)' } })),
+      h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: { width: `${share}%`, background: v.colour === 'threshold' ? colour(share) : v.colour === 'scale' ? shareColour(share / 100) : 'var(--blue)' } })),
       h('span', { class: 'bar-value' + (column.unit === 'percent' ? '' : ' wide'), text: fmtCell(r[v.value], column) }),
     ]);
   }));
@@ -112,13 +113,16 @@ export function renderTree(ds) {
       row.append(h('span', { class: 'tree-icon tree-leaf', 'aria-hidden': 'true' }));
       wrap.append(row);
     }
-    row.append(h('span', { class: 'tree-label', text: n.label }), h('span', { class: 'tree-detail', text: n.detail }));
-    if (typeof n.share === 'number') { // a size next to its parent's (du): a bar behind the row
-      row.classList.add('has-share');
+    row.append(h('span', { class: 'tree-label', text: n.label }));
+    if (typeof n.share === 'number') { // a size next to the largest (du): a bar and the size in columns of their own, so they line up at every depth
       const share = Math.max(0, Math.min(1, n.share));
-      row.style.setProperty('--share', `${Math.round(share * 100)}%`);
-      row.style.setProperty('--share-colour', shareColour(share));
+      const tone = shareColour(share);
+      row.classList.add('has-share');
+      row.style.setProperty('--share-colour', tone);
+      row.append(h('span', { class: 'tree-bar', 'aria-hidden': 'true' }, h('span', { class: 'tree-bar-fill', style: { width: `${Math.round(share * 100)}%` } })));
     }
+    row.append(h('span', { class: 'tree-detail', text: n.detail }));
+    if (typeof n.share === 'number') row.append(h('span', { class: 'tree-pct', text: `${Math.round(Math.max(0, Math.min(1, n.share)) * 100)}%` }));
     return wrap;
   };
 
@@ -172,15 +176,15 @@ export function renderBarChart(ds) {
   ])));
 }
 
-/** Line chart over series of 0..100 values. */
-export function renderLines(series, { height = 150, labels = ['0 min', '5 min'] } = {}) {
-  const W = 600, H = height, pad = 28;
+/** Line chart over series of values from 0 to max (100 unless told otherwise). */
+export function renderLines(series, { height = 150, labels = ['0 min', '5 min'], max = 100, unit = '%' } = {}) {
+  const W = 600, H = height, pad = 40;
   const x = (i, n) => pad + (i / Math.max(n - 1, 1)) * (W - pad - 8);
-  const y = (v) => 8 + (1 - v / 100) * (H - 8 - 20);
+  const y = (v) => 8 + (1 - v / max) * (H - 8 - 20);
   const kids = [];
-  for (const g of [0, 25, 50, 75, 100]) {
+  for (const g of [0, 1, 2, 3, 4].map((k) => (max * k) / 4)) {
     kids.push(s('line', { x1: pad, x2: W - 8, y1: y(g), y2: y(g), stroke: 'var(--grid)' }));
-    kids.push(s('text', { x: 2, y: y(g) + 3, class: 'axis', text: `${g}%` }));
+    kids.push(s('text', { x: 2, y: y(g) + 3, class: 'axis', text: `${+g.toFixed(2)}${unit}` }));
   }
   series.forEach((ser) => {
     const d = ser.values.map((v, i) => `${i ? 'L' : 'M'}${x(i, ser.values.length).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
@@ -191,11 +195,38 @@ export function renderLines(series, { height = 150, labels = ['0 min', '5 min'] 
   return s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'lines', role: 'img', 'aria-label': 'Time series chart' }, ...kids);
 }
 
+const SERIES_COLOURS = ['var(--teal)', 'var(--blue)', 'var(--yellow)', 'var(--red)', 'var(--muted)', 'var(--text)'];
+
+/** The smallest of 1, 2, 4, 8 or 10 times a power of ten that holds the value, so the quarter grid lines are round numbers. */
+function niceMax(top) {
+  if (!(top > 0)) return 4;
+  const e = Math.pow(10, Math.floor(Math.log10(top)));
+  return [1, 2, 4, 8, 10].map((m) => m * e).find((m) => top <= m) ?? 10 * e;
+}
+
+/**
+ * Columns of a table as lines over its rows (vmstat's samples, ping's replies), from the view spec {series, unit}; the unit
+ * is '%' unless the recipe says otherwise. The axis ends at a round number that holds the values, so an idle machine's few
+ * per cent are readable and the grid lines are round numbers. One sample is not a line, so that is shown as the table.
+ */
+export function renderSeries(ds) {
+  if (ds.rows.length < 2) return renderTable(ds);
+  const names = ds.view.series;
+  const series = names.map((n, i) => ({ values: ds.rows.map((r) => r[n]), colour: SERIES_COLOURS[i % SERIES_COLOURS.length] }));
+  const legend = h('div', { class: 'legend' }, names.map((n, i) => h('div', { class: 'legend-row' },
+    h('span', { class: 'swatch', style: { background: series[i].colour } }), h('span', { text: n }))));
+  const top = Math.max(...series.flatMap((x) => x.values), 0);
+  const unit = ds.view.unit ?? '%';
+  const max = unit === '%' ? Math.min(100, niceMax(top)) : niceMax(top);
+  return h('div', { class: 'series-wrap' }, renderLines(series, { labels: ['sample 1', `sample ${ds.rows.length}`], max, unit }), legend);
+}
+
 /** The default "visualised" view for a dataset: whatever its recipe's view asks for. */
 export function renderNative(ds, lend) {
   switch (ds.view?.type) {
     case 'bars': return renderBars(ds);
     case 'donut': return renderDonut(ds);
+    case 'lines': return renderSeries(ds);
     case 'tree': return renderTree(ds);
     case 'document': return renderDocument(ds, lend);
     default: return renderTable(ds);
@@ -203,4 +234,4 @@ export function renderNative(ds, lend) {
 }
 
 /** True when the native view is already a chart, so the Chart button has nothing more to add. */
-export const nativeIsChart = (ds) => ds.view?.type === 'bars' || ds.view?.type === 'donut';
+export const nativeIsChart = (ds) => ds.view?.type === 'bars' || ds.view?.type === 'donut' || ds.view?.type === 'lines';

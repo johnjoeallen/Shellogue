@@ -1,0 +1,12 @@
+{
+  "id": "docker-images",
+  "title": "Images",
+  "match": {
+    "command": "^docker\\s+(?:image\\s+ls|images)(?!.*\\s(?:--format|-q|--quiet|--digests)\\b)(\\s|$)",
+    "firstLine": "^(?:REPOSITORY\\s+TAG\\s+IMAGE ID|IMAGE\\s+ID\\s+DISK USAGE)"
+  },
+  "steps": [
+    { "table": { "delimiter": "columns" } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

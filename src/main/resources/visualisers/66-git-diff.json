@@ -1,0 +1,12 @@
+{
+  "id": "git-diff",
+  "title": "Changes",
+  "match": {
+    "command": "^git\\s+(?:--no-pager\\s+)?diff(?!.*\\s--(?:stat|shortstat|numstat|summary|name-only|name-status|raw|check|compact-summary|word-diff|color-words)\\b)(\\s|$)",
+    "firstLine": "^diff --git "
+  },
+  "steps": [
+    { "document": { "format": "diff" } }
+  ],
+  "view": { "type": "document" }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "systemctl",
+  "title": "Units",
+  "match": {
+    "command": "^systemctl(?!.*\\s(?:list-unit-files|list-timers|list-sockets|list-dependencies|list-jobs|list-machines|status|show|cat|is-active|is-enabled|--output|-o)\\b)(\\s|$)"
+  },
+  "steps": [
+    { "extract": { "pattern": "^[\\s\\u25cf*\\u00d7]*(\\S+\\.(?:service|socket|target|device|mount|automount|swap|timer|path|slice|scope))\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s+(\\S.*?)\\s*$", "columns": ["Unit", "Load", "Active", "Sub", "Description"] } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

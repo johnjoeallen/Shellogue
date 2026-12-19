@@ -1,0 +1,12 @@
+{
+  "id": "who",
+  "title": "Who is logged in",
+  "match": {
+    "command": "^who(?!.*\\s-[a-zA-Z]*[HqbdlprtTsumwaA]|.*\\s--)(\\s|$)",
+    "firstLine": "^\\S+\\s+\\S+\\s+\\d{4}-\\d\\d-\\d\\d\\s+\\d\\d:\\d\\d"
+  },
+  "steps": [
+    { "table": { "header": false, "columns": ["User", "Line", "Date", "Time", "From"], "ragged": true } }
+  ],
+  "view": { "type": "table", "sortable": true }
+}

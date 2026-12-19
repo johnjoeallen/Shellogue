@@ -1,0 +1,14 @@
+{
+  "id": "df-inodes",
+  "title": "Inode use",
+  "match": {
+    "command": "^df(?!.*\\s-[a-zA-Z]*[hH]|.*\\s--(human-readable|si))(\\s|$)",
+    "firstLine": "^Filesystem\\s+Inodes\\s+IUsed\\s+IFree\\s+IUse%\\s+Mounted on"
+  },
+  "steps": [
+    { "table": { "columns": ["Filesystem", "Inodes", "IUsed", "IFree", "IUse%", "Mounted"] } },
+    { "filter": { "column": "IUse%", "matches": "^\\d" } },
+    { "convert": { "Inodes": "int", "IUsed": "int", "IFree": "int", "IUse%": "percent" } }
+  ],
+  "view": { "type": "bars", "label": "Mounted", "value": "IUse%", "max": 100, "colour": "threshold", "tooltip": "Filesystem" }
+}

@@ -20,7 +20,7 @@ import tools.jackson.databind.node.ObjectNode;
 final class Recipe {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
-    private static final Set<String> VIEWS = Set.of("bars", "donut", "table", "tree", "document");
+    private static final Set<String> VIEWS = Set.of("bars", "donut", "lines", "table", "tree", "document");
     private static final long BUDGET_MILLIS = 1500;
 
     /** A variable read from the command line, such as the unit {@code free -m} prints in. The last argument that matches a rule wins. */
@@ -115,7 +115,11 @@ final class Recipe {
             String type = Steps.text(view, "type", null, true);
             if (!VIEWS.contains(type)) throw new IllegalArgumentException("view: unknown type \"" + type + "\" (known: " + new java.util.TreeSet<>(VIEWS) + ")");
             switch (type) {
-                case "bars" -> { Steps.known(view, "type", "label", "value", "max", "colour", "tooltip"); Steps.text(view, "label", null, true); Steps.text(view, "value", null, true); }
+                case "bars" -> { Steps.known(view, "type", "label", "value", "max", "colour", "tooltip"); Steps.text(view, "label", null, true); Steps.text(view, "value", null, true);
+                    String colour = Steps.text(view, "colour", "blue", false);
+                    if (!Set.of("blue", "threshold", "scale").contains(colour)) throw new IllegalArgumentException("view: \"colour\" is \"blue\", \"threshold\" or \"scale\""); }
+                case "lines" -> { Steps.known(view, "type", "series", "unit"); if (Steps.text(view, "unit", "%", false).length() > 8) throw new IllegalArgumentException("view: \"unit\" is a short label such as \"ms\"");
+                    if (!view.has("series") || Steps.strings(view.get("series"), "series").isEmpty() || Steps.strings(view.get("series"), "series").size() > 6) throw new IllegalArgumentException("view: \"series\" names from one to six columns"); }
                 case "donut" -> { Steps.known(view, "type", "label", "value", "total", "used", "remaining");
                     for (String k : List.of("label", "value", "total", "used", "remaining")) Steps.text(view, k, null, true); }
                 case "table" -> Steps.known(view, "type", "label", "value", "sortable");
@@ -125,7 +129,7 @@ final class Recipe {
             if (defaultView != null) {
                 if (!defaultView.equals("table") && !defaultView.equals("chart")) throw new IllegalArgumentException("\"default\" must be \"table\" or \"chart\"");
                 if (type.equals("tree") || type.equals("document")) throw new IllegalArgumentException("\"default\" only applies to a table or a chart; a " + type + " has one view");
-                boolean canChart = type.equals("bars") || type.equals("donut") || (view.has("label") && view.has("value"));
+                boolean canChart = type.equals("bars") || type.equals("donut") || type.equals("lines") || (view.has("label") && view.has("value"));
                 if (defaultView.equals("chart") && !canChart) throw new IllegalArgumentException("\"default\": \"chart\" needs the view to name a label and a value column");
             }
             return new Recipe(id, title, command, firstLine, Set.copyOf(names), vars, List.copyOf(steps), view, defaultView);
@@ -220,6 +224,11 @@ final class Recipe {
             if (view.has(k) && t.column(view.get(k).asString()) == null) throw new RecipeFailure("the view names a column that is not there: " + view.get(k).asString());
         }
         String type = view.get("type").asString();
+        if (type.equals("lines")) {
+            for (String c : Steps.strings(view.get("series"), "series")) {
+                if (t.column(c) == null || !allNumbers(t, c)) throw new RecipeFailure("the lines need numeric columns: " + c);
+            }
+        }
         if (type.equals("bars") && !allNumbers(t, view.get("value").asString())) throw new RecipeFailure("the bars need a numeric value column");
         if (type.equals("donut")) {
             String label = view.get("label").asString(), value = view.get("value").asString();

@@ -35,6 +35,12 @@ function link(url, kids) {
   return href ? h('a', { class: 'doc-link', href, target: '_blank', rel: 'noopener noreferrer', title: href }, kids) : h('span', null, kids);
 }
 
+/** A diff's lines, each with a class for what it is (added, removed, hunk header, file header), so it can be coloured. Text only. */
+function diffLines(text) {
+  const kind = (l) => (l.startsWith('+++') || l.startsWith('---') ? 'diff-file' : l.startsWith('+') ? 'diff-add' : l.startsWith('-') ? 'diff-del' : l.startsWith('@@') ? 'diff-hunk' : '');
+  return h('code', null, text.split('\n').map((l) => h('span', { class: `diff-line ${kind(l)}`.trim(), text: l || ' ' })));
+}
+
 function inline(n, depth) {
   if (depth > MAX_DEPTH) return '';
   const kids = () => (n.c || []).map((k) => inline(k, depth + 1));
@@ -98,7 +104,8 @@ function block(b, depth) {
       return h('div', { class: `doc-h doc-h${level}`, role: 'heading', 'aria-level': String(level) }, inlines(b.c, depth + 1));
     }
     case 'p': return h('p', { class: 'doc-p' }, inlines(b.c, depth + 1));
-    case 'code': return h('pre', { class: 'doc-pre' }, b.lang ? h('span', { class: 'doc-lang', text: String(b.lang) }) : null, h('code', { text: String(b.text ?? '') }));
+    case 'code': return h('pre', { class: 'doc-pre' }, b.lang ? h('span', { class: 'doc-lang', text: String(b.lang) }) : null,
+      b.lang === 'diff' ? diffLines(String(b.text ?? '')) : h('code', { text: String(b.text ?? '') }));
     case 'quote': return h('blockquote', { class: 'doc-quote' }, (b.c || []).map((x) => block(x, depth + 1)));
     case 'ul':
     case 'ol': {

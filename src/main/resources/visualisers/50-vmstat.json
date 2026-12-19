@@ -1,0 +1,14 @@
+{
+  "id": "vmstat",
+  "title": "Virtual memory and CPU",
+  "match": {
+    "command": "^vmstat(?!.*\\s-[a-zA-Z]*[sdDfmpt]|.*\\s--(stats|disk|disk-sum|forks|slabs|partition|timestamp))(\\s|$)",
+    "firstLine": "^\\s*procs\\s+-+memory-+"
+  },
+  "steps": [
+    { "table": { "skip": 1, "expectHeader": "^\\s*r\\s+b\\s+" } },
+    { "convert": { "*": "int" } }
+  ],
+  "view": { "type": "lines", "series": ["us", "sy", "wa", "st"] },
+  "default": "chart"
+}

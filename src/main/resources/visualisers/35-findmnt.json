@@ -1,0 +1,14 @@
+{
+  "id": "findmnt",
+  "title": "Mounts",
+  "match": {
+    "command": "^findmnt(\\s|$)",
+    "firstLine": "^\\s*\\{"
+  },
+  "steps": [
+    { "json": true },
+    { "path": "filesystems" },
+    { "tree": { "label": "target", "children": "children", "detail": ["source", "fstype"] } }
+  ],
+  "view": { "type": "tree" }
+}
