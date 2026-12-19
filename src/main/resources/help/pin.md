@@ -6,4 +6,4 @@ A dashboard here is a page of panels you pinned from your own commands, not a fl
 
 A pinned panel is the panel itself and keeps its buttons: visual or raw, live, copy, export, fold, unpin and close. If it is live, it keeps refreshing every 5 seconds while the Dashboard is open, and the 10-minute limit does not apply to it. It stops when you close the page or press the live button again.
 
-Visualisation must be on: see [`/visual`](help:visual).
+A panel needs output that a recipe could draw (it has a visual view) to be pinned; whether visualisation is on does not matter. Pinning a panel that is showing raw text switches it to its visual view, and its button on the Dashboard switches it back.

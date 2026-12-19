@@ -315,3 +315,5 @@ th.doc-cell { background: var(--panel-2); }
 .live-note { color: var(--teal); }
 .pinned-label { font-size: 12px; color: var(--muted); margin: 0 0 4px 2px; }
 .block.pinned { margin-bottom: 14px; }
+.icon-btn.disabled { opacity: .4; cursor: not-allowed; }
+.icon-btn.disabled:hover, .icon-btn.disabled:focus-visible { color: var(--muted); background: none; }
