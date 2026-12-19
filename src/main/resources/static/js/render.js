@@ -83,30 +83,33 @@ const OPEN_LEVELS = 2;
  * A tree whose branches open and close: an arrow on every node that has children (click it, or the row; it is a real
  * button, so the keyboard works), and Expand all / Collapse all above. Labels and details are inserted as text.
  */
-export function renderTree(ds) {
+export function renderTree(ds, ui = {}) {
+  const opened = ui.open ??= new Map(); // path -> open, kept by the page between redraws of a live panel
   const branches = []; // one function per node with children: set(open)
   let total = 0;
   const count = (n) => { total++; n.children.forEach(count); };
   ds.roots.forEach(count);
   const openLevels = total <= OPEN_FULLY ? Infinity : OPEN_LEVELS;
 
-  const build = (n, depth) => {
+  const build = (n, depth, path = '') => {
+    path += `/${n.label}`;
     const wrap = h('div', { class: 'tree-node' });
     const row = h('div', { class: 'tree-row' + (n.children.length ? ' has-children' : '') });
     if (n.children.length) {
       const button = h('button', { type: 'button', class: 'tree-toggle', 'aria-expanded': 'false' });
-      const box = h('div', { class: 'tree-children' }, n.children.map((c) => build(c, depth + 1)));
+      const box = h('div', { class: 'tree-children' }, n.children.map((c) => build(c, depth + 1, path)));
       const set = (open) => {
         button.setAttribute('aria-expanded', String(open));
         button.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${n.label}`);
         box.hidden = !open;
+        opened.set(path, open);
       };
       const toggle = () => set(box.hidden);
       button.addEventListener('click', toggle);
       // Ctrl+click is left alone here: it folds the whole panel.
       row.addEventListener('click', (e) => { if (!e.ctrlKey && !e.metaKey && !e.target.closest('button') && !String(window.getSelection()).length) toggle(); });
       branches.push(set);
-      set(depth < openLevels);
+      set(opened.has(path) ? opened.get(path) : depth < openLevels);
       row.append(button);
       wrap.append(row, box);
     } else {
@@ -127,7 +130,7 @@ export function renderTree(ds) {
   };
 
   // The nodes are built first: that is what fills in the list of branches the buttons need. They are shown above them.
-  const body = h('div', { class: 'tree' }, ds.roots.map((r) => build(r, 0)));
+  const body = h('div', { class: 'tree' }, ds.roots.map((r) => build(r, 0, '')));
   const tools = branches.length === 0 ? null : h('div', { class: 'tree-tools' },
     h('button', { type: 'button', class: 'chip', text: 'Expand all', onclick: (e) => { e.stopPropagation(); branches.forEach((set) => set(true)); } }),
     h('button', { type: 'button', class: 'chip', text: 'Collapse all', onclick: (e) => { e.stopPropagation(); branches.forEach((set) => set(false)); } }));
@@ -141,8 +144,8 @@ function fmtCell(value, column) {
   return String(value);
 }
 
-export function renderTable(ds) {
-  const state = { key: null, dir: 1 };
+export function renderTable(ds, ui = {}) {
+  const state = ui.sort ??= { key: null, dir: 1 }; // kept by the page between redraws of a live panel
   const body = h('tbody');
   const head = h('tr');
   const draw = () => {
@@ -222,14 +225,14 @@ export function renderSeries(ds) {
 }
 
 /** The default "visualised" view for a dataset: whatever its recipe's view asks for. */
-export function renderNative(ds, lend) {
+export function renderNative(ds, lend, ui) {
   switch (ds.view?.type) {
     case 'bars': return renderBars(ds);
     case 'donut': return renderDonut(ds);
     case 'lines': return renderSeries(ds);
-    case 'tree': return renderTree(ds);
+    case 'tree': return renderTree(ds, ui);
     case 'document': return renderDocument(ds, lend);
-    default: return renderTable(ds);
+    default: return renderTable(ds, ui);
   }
 }
 

@@ -14,7 +14,7 @@ Shellogue is fully functional without an AI provider, an API key or any external
 
 *A real conversation on a demo machine: `df -hl` drawn as a chart, the assistant's answer in its own panel beside the chat (with its suggested commands), and `/man df` open on the right. The raw output is always one click away. The assistant's answer here was written by a local stand-in service that reads the `df` output it is sent, not by a real model: no particular AI service is needed or assumed.*
 
-> **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, live monitoring and dashboards, and AI that can act (the advice-only assistant works). The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
+> **Status: early development, not yet safe to expose to the internet.** Working today: accounts and an audit log, an admin-managed host inventory with pinned keys, real persistent SSH shells, a real terminal, native visualisation of command output and files, manual pages beside the chat, and throwaway demo machines. Not built yet: the separate signer and approval flow, passkeys, a refreshing dashboard, and AI that can act (the advice-only assistant works). The sign-in uses a temporary default administrator. See [What works today](#what-works-today) and the [Roadmap](#roadmap).
 >
 > The interface screenshots below are of the running application, connected over SSH to a real host. The AI approval images and the diagrams are design mock-ups of features that are not built yet, and are labelled as such.
 
@@ -206,9 +206,16 @@ Nothing is re-run for you. **The audit log records that a terminal was opened an
 
 ### Monitoring and dashboards
 
-`/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Each visual panel has copy, export, pin and "make live" buttons. The live button is in place but does nothing yet: it is planned to re-run the panel's command on a timer and redraw it. Until then a pinned panel keeps the output it was pinned with. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
+`/watch 5s uptime` creates a cancellable scheduled collection job with an explicit host, command, interval and resource limits. Pin charts, tables and status views to a dashboard; none of this needs AI. Each visual panel has copy, export, pin and "make live" buttons. A pinned panel keeps the output it was pinned with.
 
-The pin works today: the pin icon on a panel (or `/pin`) adds it to the **Dashboard** page in the sidebar, and pinning again removes it. A dashboard here is not a fleet monitor. It is a page of the panels you pinned from your own commands, for example the `df -h` chart from one host next to a `free` ring from another. Two things are still missing: pins live in the page, so reloading it loses them, and a pinned panel does not refresh. The live button is meant to fix the second by re-running the panel's command.
+**Live panels.** The live button (the circular arrow) on a panel from a real shell runs its command again every 5 seconds and redraws the panel in place, so `top -b -n 1`, `df -h`, `ss -tn` or `vmstat 1 2` can be left open and watched. The panel keeps how you were looking at it: the view (visual or raw), the table's sort order, which tree branches are open and its fold. A line under the panel says when it was last updated. The server does the repeating, under these rules:
+- It repeats only a command it ran for you, never text sent by the page, and applies the command policy to every repeat.
+- It runs in the folder the command first ran in, in a subshell, so your own shell's folder and variables are not touched.
+- The gap between runs is at least 2 seconds whatever the page asks, only one run at a time, and a round is skipped while you are running something else. A panel that is folded, in another chat, or in a hidden tab does not refresh.
+- It stops when you press the button again, close the panel, or close the page, and by itself after 10 minutes. A user can have at most 5 live panels.
+- The audit log has one entry when it starts (`command.live.start`, with the command and interval) and one when it ends (`command.live.stop`, with the reason and the number of refreshes). The repeats are not logged one by one. Pick a short, read-only command: a live panel is a command run every 5 seconds. Stale data, collection errors and disconnected hosts are shown as such, never as zero measurements.
+
+The pin works today: the pin icon on a panel (or `/pin`) adds it to the **Dashboard** page in the sidebar, and pinning again removes it. A dashboard here is not a fleet monitor. It is a page of the panels you pinned from your own commands, for example the `df -h` chart from one host next to a `free` ring from another. Two things are still missing: pins live in the page, so reloading it loses them, and a pinned panel does not refresh by itself (a panel in the conversation can be made live, see above).
 
 ### Optional AI
 

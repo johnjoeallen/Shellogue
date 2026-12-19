@@ -208,6 +208,58 @@ class ShellSocketTests {
         assertThat(next(in, "error").path("kind").asString()).isEqualTo("NO_ACCESS");
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "done");
     }
+    @Test
+    void aLivePanelRepeatsOnlyACommandThatRanAndIsAuditedOnceAtItsStartAndStop() throws Exception {
+        Fixture f = fixture("livia", "live-host");
+        BlockingQueue<JsonNode> in = new LinkedBlockingQueue<>();
+        WebSocket ws = open(f.cookie(), "http://localhost:" + port, in);
+        String conv = f.conv().id().toString();
+        send(ws, java.util.Map.of("t", "attach", "conv", conv));
+        next(in, "attached");
+
+        // Nothing has run under that id, so there is nothing to repeat: a client cannot name a command of its own.
+        send(ws, java.util.Map.of("t", "live-start", "conv", conv, "id", "99"));
+        assertThat(next(in, "error").path("message").asString()).contains("no longer be made live");
+
+        // The command runs in /tmp; the user then moves elsewhere. The refresh still runs where the command ran.
+        send(ws, java.util.Map.of("t", "run", "conv", conv, "id", "1", "cmd", "cd /tmp"));
+        next(in, "end");
+        send(ws, java.util.Map.of("t", "run", "conv", conv, "id", "2", "cmd", "pwd"));
+        assertThat(next(in, "out").path("data").asString()).isEqualTo("/tmp\n");
+        next(in, "end");
+        send(ws, java.util.Map.of("t", "run", "conv", conv, "id", "3", "cmd", "cd /"));
+        next(in, "end");
+
+        send(ws, java.util.Map.of("t", "live-start", "conv", conv, "id", "2"));
+        JsonNode started = next(in, "live-started");
+        assertThat(started.path("interval").asLong()).isEqualTo(5000);
+        send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "2"));
+        JsonNode first = next(in, "refreshed");
+        assertThat(first.path("data").asString()).as("run where it first ran, not where the shell is now").isEqualTo("/tmp\n");
+        assertThat(first.path("exit").asInt()).isZero();
+        send(ws, java.util.Map.of("t", "run", "conv", conv, "id", "4", "cmd", "pwd"));
+        assertThat(next(in, "out").path("data").asString()).as("the refresh did not move the user's shell").isEqualTo("/\n");
+        next(in, "end");
+
+        // Held to a minimum gap, whatever the page asks.
+        send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "2"));
+        assertThat(next(in, "refresh-skipped").path("reason").asString()).isEqualTo("too soon");
+        Thread.sleep(2200);
+        send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "2"));
+        next(in, "refreshed");
+
+        send(ws, java.util.Map.of("t", "live-stop", "conv", conv, "id", "2"));
+        assertThat(next(in, "live-ended").path("count").asInt()).isEqualTo(2);
+        send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "2"));
+        assertThat(next(in, "live-ended").path("reason").asString()).isEqualTo("not live");
+
+        var events = audit.recent(200, null).stream().filter(e -> e.actor().equals("livia")).toList();
+        assertThat(events.stream().filter(e -> e.action().equals("command.live.start"))).hasSize(1).allMatch(e -> e.detail().startsWith("pwd (every 5s"));
+        assertThat(events.stream().filter(e -> e.action().equals("command.live.stop"))).hasSize(1).allMatch(e -> e.detail().contains("after 2 refreshes"));
+        assertThat(events.stream().filter(e -> e.action().equals("command.run") && e.detail().equals("pwd"))).as("the refreshes are not each a command.run").hasSize(2);
+        ws.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
     // ------------------------------------------------------------------ terminal
 
     private record Fixture(Host host, UUID userId, Conversation conv, String cookie) { }

@@ -309,3 +309,7 @@ th.doc-cell { background: var(--panel-2); }
 .diff-hunk { color: var(--blue); }
 .diff-file { color: var(--muted); }
 .doc-pre code:has(.diff-line) { display: inline-block; min-width: 100%; }
+.icon-btn.live-btn.running svg { animation: live-spin 2.4s linear infinite; }
+@keyframes live-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .icon-btn.live-btn.running svg { animation: none; } }
+.live-note { color: var(--teal); }
