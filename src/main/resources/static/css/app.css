@@ -313,3 +313,5 @@ th.doc-cell { background: var(--panel-2); }
 @keyframes live-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.live-btn.running svg { animation: none; } }
 .live-note { color: var(--teal); }
+.pinned-label { font-size: 12px; color: var(--muted); margin: 0 0 4px 2px; }
+.block.pinned { margin-bottom: 14px; }

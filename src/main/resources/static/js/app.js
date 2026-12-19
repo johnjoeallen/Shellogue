@@ -726,7 +726,7 @@ function images(c, args) {
 function pin(b) {
   const title = b.dataset?.title || b.cmd;
   const i = state.pins.findIndex((p) => p.block === b);
-  if (i >= 0) { state.pins.splice(i, 1); refreshBlock(b); return; }
+  if (i >= 0) { state.pins.splice(i, 1); pinMounted.delete(b.id); refreshBlock(b); if (state.view === 'dashboard') renderDashboard(); return; }
   state.pins.push({ title, host: b.host, block: b });
   refreshBlock(b);
 }
@@ -765,6 +765,7 @@ function stopWatch(w) {
 
 // ---------- block rendering ----------
 const mounted = new Map(); // block id -> element
+const pinMounted = new Map(); // block id -> its element on the Dashboard, so a refresh redraws a pinned panel as well
 
 function blockBody(b) {
   switch (b.type) {
@@ -858,6 +859,8 @@ function closeOutput(b) {
   if (b.liveOn || b.livePending) stopLive(b, true);
   const owner = state.conversations.find((c) => c.blocks.includes(b));
   if (!owner) return;
+  const pi = state.pins.findIndex((x) => x.block === b);
+  if (pi >= 0) { state.pins.splice(pi, 1); pinMounted.delete(b.id); if (state.view === 'dashboard') renderDashboard(); }
   owner.blocks.splice(owner.blocks.indexOf(b), 1);
   if (state.selected === b) state.selected = null;
   const el = mounted.get(b.id);
@@ -910,11 +913,13 @@ function scheduleLive(b) {
 function tickLive(b) {
   const conv = ownerOf(b);
   if (!b.liveOn || !conv) return;
-  const visible = state.view === 'conversation' && state.activeId === conv.id && !document.hidden && !b.collapsed;
+  const pinned = state.pins.some((p) => p.block === b);
+  const inChat = state.view === 'conversation' && state.activeId === conv.id;
+  const visible = (inChat || (pinned && state.view === 'dashboard')) && !document.hidden && !b.collapsed;
   if (!visible || conv.blocks.some((x) => x.type === 'out' && x.running)) return scheduleLive(b);
   clearTimeout(b.liveWait);
   b.liveWait = setTimeout(() => scheduleLive(b), 30000); // no answer: the next round is still tried
-  sendMessage({ t: 'refresh', conv: conv.serverId, id: String(b.id) }).catch(() => scheduleLive(b));
+  sendMessage({ t: 'refresh', conv: conv.serverId, id: String(b.id), ...(pinned ? { pinned: true } : {}) }).catch(() => scheduleLive(b));
 }
 
 /** New output for a live panel: replace what it shows, keep how it is shown (view, sort order, open branches). */
@@ -986,6 +991,11 @@ function mountBlock(b) {
 }
 
 function refreshBlock(b) {
+  const pe = pinMounted.get(b.id);
+  if (pe) {
+    const p = state.pins.find((x) => x.block === b);
+    if (pe.isConnected && p) pe.replaceChildren(pinnedBody(p)); else pinMounted.delete(b.id);
+  }
   const el = mounted.get(b.id);
   if (!el || !el.isConnected) return;
   el.replaceChildren(blockBody(b));
@@ -1318,10 +1328,16 @@ function renderTerminal(c, view) {
     h('div', { class: 'terminal-note', text: 'Terminal view of the same shell session. State is preserved; /terminal returns to the conversation. (Simulated: the real view is an xterm.js terminal.)' }), screen));
 }
 
+/** A pinned panel is the panel itself, not a copy of its output: the same buttons (view, live, copy, export, fold, unpin) and the same refreshes. */
+function pinnedBody(p) {
+  return h('div', {}, h('div', { class: 'pinned-label', text: `Pinned · ${p.host}` }), outputCard(p.block));
+}
+
 function renderDashboard() {
+  pinMounted.clear();
   const view = document.getElementById('view');
   clear(view).append(h('div', { class: 'blocks' },
-    ...state.pins.map((p) => h('div', { class: 'card' }, h('div', { class: 'meta', text: `Pinned · ${p.host}` }), h('h3', { text: p.title }), renderView(p.block))),
+    ...state.pins.map((p) => { const el = h('div', { class: 'block pinned' }, pinnedBody(p)); pinMounted.set(p.block.id, el); return el; }),
     state.pins.length ? null : h('p', { class: 'muted', text: 'Pin output with the pin icon on a panel or /pin to build a dashboard.' })));
 }
 

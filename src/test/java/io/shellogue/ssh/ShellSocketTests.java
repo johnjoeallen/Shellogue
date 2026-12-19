@@ -85,6 +85,7 @@ class ShellSocketTests {
     @Autowired io.shellogue.auth.AuditService audit;
     @Autowired TerminalPrograms terminalPrograms;
     @Autowired ShellSessions sessions;
+    @Autowired ShellSocketHandler shellHandler;
     // Off by default (a mock answers false); one test switches restricted mode on.
     @MockitoBean CommandPolicy policy;
 
@@ -262,6 +263,40 @@ class ShellSocketTests {
         assertThat(events.stream().filter(e -> e.action().equals("command.live.start"))).hasSize(1).allMatch(e -> e.detail().startsWith("pwd (every 5s"));
         assertThat(events.stream().filter(e -> e.action().equals("command.live.stop"))).hasSize(1).allMatch(e -> e.detail().contains("after 2 refreshes"));
         assertThat(events.stream().filter(e -> e.action().equals("command.run") && e.detail().equals("pwd"))).as("the refreshes are not each a command.run").hasSize(2);
+        ws.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+
+    @Test
+    void aPinnedLivePanelIsNotStoppedByTheTimeLimitButAnUnpinnedOneIs() throws Exception {
+        Fixture f = fixture("pinny", "pin-host");
+        BlockingQueue<JsonNode> in = new LinkedBlockingQueue<>();
+        WebSocket ws = open(f.cookie(), "http://localhost:" + port, in);
+        String conv = f.conv().id().toString();
+        send(ws, java.util.Map.of("t", "attach", "conv", conv));
+        next(in, "attached");
+        send(ws, java.util.Map.of("t", "run", "conv", conv, "id", "1", "cmd", "echo tick"));
+        next(in, "end");
+        shellHandler.liveTtl(1500); // the real limit is ten minutes
+        try {
+            send(ws, java.util.Map.of("t", "live-start", "conv", conv, "id", "1"));
+            next(in, "live-started");
+            Thread.sleep(2100);
+            // Past the limit, but pinned: it carries on, and the log says it became pinned (once).
+            send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "1", "pinned", true));
+            assertThat(next(in, "refreshed").path("data").asString()).isEqualTo("tick\n");
+            Thread.sleep(2100);
+            send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "1", "pinned", true));
+            next(in, "refreshed");
+            // Unpinned again, it is past the limit: stopped.
+            Thread.sleep(2100);
+            send(ws, java.util.Map.of("t", "refresh", "conv", conv, "id", "1"));
+            assertThat(next(in, "live-ended").path("reason").asString()).isEqualTo("time limit");
+        } finally {
+            shellHandler.liveTtl(ShellSocketHandler.LIVE_TTL_MS);
+        }
+        var events = audit.recent(200, null).stream().filter(e -> e.actor().equals("pinny")).toList();
+        assertThat(events.stream().filter(e -> e.action().equals("command.live.pin"))).hasSize(1);
+        assertThat(events.stream().filter(e -> e.action().equals("command.live.stop"))).hasSize(1).allMatch(e -> e.detail().contains("time limit after 2 refreshes"));
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "done");
     }
 
