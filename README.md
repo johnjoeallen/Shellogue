@@ -135,6 +135,8 @@ With visualisation off, output stays as raw text, with copy, fold and close butt
 
 ![Raw df output as plain text with copy, fold and close buttons, and Visualisation OFF under the command box](docs/images/ui-raw-output-toolbar.png)
 
+When output is long, Ctrl+click anywhere in a panel folds it (Ctrl+Shift+click folds every panel), and **Ctrl+Up / Ctrl+Down** hop between panels: Ctrl+Up goes to the top of the panel above (the top of the one you are in, if it starts off the screen), and Ctrl+Down to the bottom of the panel that runs below the screen and then the top of the next one. The same on the Dashboard. See [`/shortcuts`](src/main/resources/help/shortcuts.md).
+
 With it on, recognised output is drawn natively:
 
 | Memory (`free -h`) | Devices (`lsblk -J`) |
