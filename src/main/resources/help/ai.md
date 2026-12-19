@@ -15,6 +15,8 @@ The AI assistant answers a question that starts with `?`, for example `? why is 
 
 Passwords, keys and tokens are taken out of everything before it leaves, but that only catches the usual shapes. The output of real hosts reaches the provider's servers in **Chat + shell**, so use **Chat only** before you ask about anything you would not paste into a chat. Each answer says what was sent and to which provider. Nothing is sent until you ask.
 
+Whether the assistant is on, and its context level, are kept on the server for your account, so they are the same after a reload, an update, signing in again or using another browser.
+
 ## Suggested commands
 
 The assistant only advises. A command it suggests appears with three buttons:

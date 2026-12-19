@@ -17,10 +17,11 @@ const state = {
   activeId: null,
   pins: [],
   // AI: aiOn lets ? send questions at all. aiShell is the context level: false is "chat only" (your earlier ? questions and its
-  // replies), true is "chat + shell" (also your recent commands and their output). Both are kept per browser.
+  // replies), true is "chat + shell" (also your recent commands and their output). Both are kept per user on the server (and copied in this browser).
   aiOn: localStorage.getItem('shellogue.ai.on') !== 'off',
   aiShell: localStorage.getItem('shellogue.ai.shell') === 'on',
   aiShellChosen: localStorage.getItem('shellogue.ai.shell') !== null,
+  visualDefault: false, // whether a new conversation starts with visualisation on: the user's own choice, kept on the server
   ai: null, // what /api/ai says: {available, endpoint, model, remaining?}
   aiPanel: false, // the AI panel beside the chat is open
   wrap: true,
@@ -38,7 +39,7 @@ const state = {
 };
 
 function conversation(title, hostName) {
-  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: false, terminal: false, watches: [], live: false, serverId: null, status: 'new' };
+  const c = { id: nextId++, title, host: hostName, shell: newShell(hostName), blocks: [], visual: !!state.visualDefault, terminal: false, watches: [], live: false, serverId: null, status: 'new' };
   state.conversations.push(c);
   return c;
 }
@@ -106,9 +107,32 @@ function remember(key, value) {
   try { localStorage.setItem(key, value); } catch { /* private mode: it just is not remembered */ }
 }
 
-function setAiOn(on) { state.aiOn = on; remember('shellogue.ai.on', on ? 'on' : 'off'); }
+/**
+ * The user's switches (visualisation, AI on, AI context) are kept on the server, so they are the same after an update, a
+ * new browser or a new sign-in. This browser's own copy (localStorage) is what the page starts with, until the server answers.
+ */
+function savePreferences(changes) {
+  if (!state.me) return;
+  fetch('/api/preferences', { method: 'PUT', headers: csrfHeaders(), body: JSON.stringify(changes) }).catch(() => {});
+}
 
-function setAiShell(on) { state.aiShell = on; state.aiShellChosen = true; remember('shellogue.ai.shell', on ? 'on' : 'off'); }
+/** What the server has for this user. A switch it has never been told about is filled in from this browser's copy (once), so nothing chosen before is lost. */
+function applyPreferences(p) {
+  const up = {};
+  if (typeof p.aiOn === 'boolean') { state.aiOn = p.aiOn; remember('shellogue.ai.on', p.aiOn ? 'on' : 'off'); }
+  else if (localStorage.getItem('shellogue.ai.on') !== null) up.aiOn = state.aiOn;
+  if (typeof p.aiShell === 'boolean') { state.aiShell = p.aiShell; state.aiShellChosen = true; remember('shellogue.ai.shell', p.aiShell ? 'on' : 'off'); }
+  else if (state.aiShellChosen) up.aiShell = state.aiShell;
+  if (typeof p.visual === 'boolean') {
+    state.visualDefault = p.visual;
+    for (const c of state.conversations) if (!c.visualTouched) c.visual = p.visual; // conversations made before the answer came
+  }
+  if (Object.keys(up).length) savePreferences(up);
+}
+
+function setAiOn(on) { state.aiOn = on; remember('shellogue.ai.on', on ? 'on' : 'off'); savePreferences({ aiOn: on }); }
+
+function setAiShell(on) { state.aiShell = on; state.aiShellChosen = true; remember('shellogue.ai.shell', on ? 'on' : 'off'); savePreferences({ aiShell: on }); }
 
 /** Earlier ? questions of this conversation and the replies, oldest first. Only these go with a question in "chat only". */
 function aiChat(conv) {
@@ -398,7 +422,7 @@ const handlers = {
     h('code', { text: x.title }), h('span', { text: `${x.host} · ${hostOf(x.host).state} · ${x.blocks.filter((b) => b.type === 'out').length} outputs` }))))),
   visual: (c, args = []) => { // the button on the page calls this with no arguments
     if ((args[0] || '').toLowerCase() === 'reset') return resetViewChoices(c);
-    c.visual = !c.visual; renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); 
+    c.visual = !c.visual; c.visualTouched = true; state.visualDefault = c.visual; savePreferences({ visual: c.visual }); renderComposer(); note(c, `Visualisation ${c.visual ? 'ON' : 'OFF'}`, c.visual ? 'Subsequent output is shown graphically when a parser recognises it. Raw output is always kept.' : 'Subsequent output is shown as raw text. Earlier blocks are unchanged.'); 
   },
   man: (c, args) => manual(c, parseMan(args), 'Usage: /man [section] <topic>, for example /man ls or /man 5 passwd'),
   info: (c, args) => manual(c, parseInfo(args), 'Usage: /info <topic> or /info <manual> <node>, for example /info coreutils "ls invocation"'),
@@ -1926,11 +1950,15 @@ meReady.then((me) => {
     if (!me) return;
     // After /api/me, not beside it: that call is the one that creates the CSRF token. A failure just means the recipes' own defaults apply.
     fetch('/api/preferences/visual', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : {})).then((p) => { state.visualPrefs = p || {}; }).catch(() => {});
-    // Whether the AI assistant exists on this server. A demo account has nothing to protect, so its context starts on unless it chose.
-    fetch('/api/ai', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).then((a) => {
-      state.ai = a;
-      if (a?.available && me.demo && !state.aiShellChosen) state.aiShell = true;
-      if (active()) renderComposer();
+    // The user's own switches first, then whether the AI assistant exists on this server: a demo account has nothing to protect,
+    // so its context starts on unless it chose, and "chose" has to include what the server remembers.
+    fetch('/api/preferences', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((p) => {
+      applyPreferences(p || {});
+      return fetch('/api/ai', { cache: 'no-store', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).then((a) => {
+        state.ai = a;
+        if (a?.available && me.demo && !state.aiShellChosen) state.aiShell = true;
+        if (active()) renderComposer();
+      });
     }).catch(() => {});
     const who = document.getElementById('who');
     who.append(h('span', { class: 'muted', text: `Signed in as ${me.username}` }));

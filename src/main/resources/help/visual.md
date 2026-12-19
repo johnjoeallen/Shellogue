@@ -9,3 +9,5 @@ Every output panel that was drawn visually also has a bar-chart button in its to
 `/visual reset` forgets your remembered Table or Chart choices, so every recipe goes back to its own default view.
 
 Several commands need it on: [`/pin`](help:pin), [`/chart`](help:chart), [`/table`](help:table), [`/tree`](help:tree) and [`/render`](help:render).
+
+Whether visualisation is on is yours, not the conversation's: it is kept on the server, so every new or reopened conversation starts the way you last left it, after a reload, an update or signing in again. The button and `/visual` change it.
